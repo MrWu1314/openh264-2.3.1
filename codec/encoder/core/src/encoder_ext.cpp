@@ -2661,12 +2661,14 @@ void PreprocessSliceCoding (sWelsEncCtx* pCtx) {
   bool bFastMode = (pCtx->pSvcParam->iComplexityMode == LOW_COMPLEXITY);
   SWelsFuncPtrList* pFuncList = pCtx->pFuncList;
   SLogContext* pLogCtx = & (pCtx->sLogCtx);
+  int bFaster = 0;
   /* function pointers conditional assignment under sWelsEncCtx, layer_mb_enc_rec (in stack) is exclusive */
   if ((pCtx->pSvcParam->iUsageType == CAMERA_VIDEO_REAL_TIME && bFastMode) ||
       (pCtx->pSvcParam->iUsageType == SCREEN_CONTENT_REAL_TIME && P_SLICE == pCtx->eSliceType
        && bFastMode) //TODO: here is for sync with the origin code, consider the design again with more tests
      ) {
     SetFastCodingFunc (pFuncList);
+    bFaster = 1;
   } else {
     SetNormalCodingFunc (pFuncList);
   }
@@ -2684,6 +2686,10 @@ void PreprocessSliceCoding (sWelsEncCtx* pCtx) {
                 pFuncList->pfSearchMethod[BLOCK_4x8] = WelsDiamondSearch;
     pFuncList->pfFirstIntraMode = WelsMdFirstIntraMode;
     pFuncList->sSampleDealingFuncs.pfMeCost = pCtx->pFuncList->sSampleDealingFuncs.pfSampleSatd;
+    if (bFaster && pCtx->bNeedFaster)
+    {
+      pFuncList->sSampleDealingFuncs.pfMeCost = pCtx->pFuncList->sSampleDealingFuncs.pfSampleSad;
+    }
     pFuncList->pfSetScrollingMv = SetScrollingMvToMdNull;
 
     if (bFastMode) {
