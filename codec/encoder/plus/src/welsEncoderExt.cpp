@@ -433,18 +433,18 @@ int CWelsH264SVCEncoder ::EncodeFrameInternal (const SSourcePicture*  pSrcPic, S
       {
           m_pEncContext->startTime = kiCurFrameMs;
       }
-      if ((kiCurFrameMs - m_pEncContext->startTime) >= 1000)//1ÃëÍ³¼ÆÒ»´Î
+      if ((kiCurFrameMs - m_pEncContext->startTime) >= 1000)//1ç§’ç»Ÿè®¡ä¸€æ¬¡
       {
         if (m_pEncContext->frameNum == 0) m_pEncContext->frameNum = 1;
         m_pEncContext->curFps = (float)m_pEncContext->frameNum / ((kiCurFrameMs - m_pEncContext->startTime) / 1000.0f);
         m_pEncContext->avgTime = m_pEncContext->totalTime / m_pEncContext->frameNum;
         
-        if (m_pEncContext->curFps + 2.0 <= (float)m_pEncContext->pSvcParam->fMaxFrameRate //Êµ¼ÊÖ¡ÂÊ±ÈÄ¿±êÖ¡ÂÊÐ¡2
-          && m_pEncContext->avgTime > 1000 /  m_pEncContext->pSvcParam->fMaxFrameRate)//Êµ¼Ê±àÂëºÄÊ±Æ½¾ùÖµ±ÈÄ¿±êÖ¡ÂÊÏÂÆ½¾ùºÄÊ±´ó
+        if (m_pEncContext->curFps + 2.0 <= (float)m_pEncContext->pSvcParam->fMaxFrameRate //å®žé™…å¸§çŽ‡æ¯”ç›®æ ‡å¸§çŽ‡å°2
+          && m_pEncContext->avgTime > 1000 /  m_pEncContext->pSvcParam->fMaxFrameRate)//å®žé™…ç¼–ç è€—æ—¶å¹³å‡å€¼æ¯”ç›®æ ‡å¸§çŽ‡ä¸‹å¹³å‡è€—æ—¶å¤§
         {
-          //ÈçÄ¿±êÖ¡ÂÊ30fps£¬Êµ¼ÊÖ¡ÂÊÎª20fps£»
-          //1:avgTime Ð¡ÓÚÄ¿±êÆ½¾ùºÄÊ±Ê±¼ä33ms£¬ËµÃ÷ÊÇËÍÀ´(²É¼¯)±àÂëµÄÖ¡ÂÊ¾ÍÊÇ20fps£¬±àÂëÆ÷²»ÂýÊÇ²É¼¯Âý£»
-          //2:avgTime ´óÓÚÄ¿±êÆ½¾ùºÄÊ±Ê±¼ä33ms£¬ËµÃ÷ÊÇ±àÂëµÄÊµ¼ÊÖ¡ÂÊ¾ÍÊÇ20fps£¬±àÂëÆ÷ÂýÁË
+          //å¦‚ç›®æ ‡å¸§çŽ‡30fpsï¼Œå®žé™…å¸§çŽ‡ä¸º20fpsï¼›
+          //1:avgTime å°äºŽç›®æ ‡å¹³å‡è€—æ—¶æ—¶é—´33msï¼Œè¯´æ˜Žæ˜¯é€æ¥(é‡‡é›†)ç¼–ç çš„å¸§çŽ‡å°±æ˜¯20fpsï¼Œç¼–ç å™¨ä¸æ…¢æ˜¯é‡‡é›†æ…¢ï¼›
+          //2:avgTime å¤§äºŽç›®æ ‡å¹³å‡è€—æ—¶æ—¶é—´33msï¼Œè¯´æ˜Žæ˜¯ç¼–ç çš„å®žé™…å¸§çŽ‡å°±æ˜¯20fpsï¼Œç¼–ç å™¨æ…¢äº†
           
           WelsLog (&m_pWelsTrace->m_sLogCtx, WELS_LOG_WARNING, "%d,cur fps = %f,avg time %ld ms!", m_pEncContext->bNeedFaster,m_pEncContext->curFps, m_pEncContext->avgTime);
           m_pEncContext->bNeedFaster = 1;
