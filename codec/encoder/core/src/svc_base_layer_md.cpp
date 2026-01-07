@@ -1283,6 +1283,7 @@ void WelsMdInterFinePartitionVaa (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SSlice
   switch (uiMbSign) {
   case 3:
   case 12:
+    if(1 == pEncCtx->bNeedFaster) break;
 //    WelsLog( pEncCtx, WELS_LOG_INFO, "WelsMdP16x8, p_ref[0]= 0x%p", pMbCache->SPicData.pRefMb[0]);
     iCostP16x8 = WelsMdP16x8 (pEncCtx->pFuncList, pCurDqLayer, pWelsMd, pSlice);
     if (iCostP16x8 < iBestCost) {
@@ -1294,6 +1295,7 @@ void WelsMdInterFinePartitionVaa (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SSlice
 
   case 5:
   case 10:
+    if(1 == pEncCtx->bNeedFaster) break;
 //    WelsLog( pEncCtx, WELS_LOG_INFO, "WelsMdP8x16, p_ref[0]= 0x%p", pMbCache->SPicData.pRefMb[0]);
     iCostP8x16 = WelsMdP8x16 (pEncCtx->pFuncList, pCurDqLayer, pWelsMd, pSlice);
     if (iCostP8x16 < iBestCost) {
@@ -1319,7 +1321,7 @@ void WelsMdInterFinePartitionVaa (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SSlice
       iBestCost = iCostP8x8;
       pCurMb->uiMbType = MB_TYPE_8x8;
       memset (pCurMb->uiSubMbType, SUB_MB_TYPE_8x8, 4);
-
+      if(1 == pEncCtx->bNeedFaster) break;
       iCostP16x8 = WelsMdP16x8 (pEncCtx->pFuncList, pCurDqLayer, pWelsMd, pSlice);
       if (iCostP16x8 <= iBestCost) {
         iBestCost = iCostP16x8;

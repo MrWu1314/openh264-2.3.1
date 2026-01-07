@@ -423,7 +423,57 @@ int CWelsH264SVCEncoder ::EncodeFrameInternal (const SSourcePicture*  pSrcPic, S
              kiEncoderReturn);
     return cmUnknownReason;
   }
-
+  
+  if (m_pEncContext->pSvcParam->iRCMode == RC_BITRATE_MODE) 
+  {
+    if (0 == m_pEncContext->pSvcParam->bEnableFrameSkip)
+    {
+      const int64_t kiCurFrameMs = WelsTime() / 1000;
+      if(m_pEncContext->startTime == 0)
+      {
+          m_pEncContext->startTime = kiCurFrameMs;
+      }
+      if ((kiCurFrameMs - m_pEncContext->startTime) >= 1000)//1秒统计一次
+      {
+        if (m_pEncContext->frameNum == 0) m_pEncContext->frameNum = 1;
+        m_pEncContext->curFps = (float)m_pEncContext->frameNum / ((kiCurFrameMs - m_pEncContext->startTime) / 1000.0f);
+        m_pEncContext->avgTime = m_pEncContext->totalTime / m_pEncContext->frameNum;
+        
+        if (m_pEncContext->curFps + 2.0 <= (float)m_pEncContext->pSvcParam->fMaxFrameRate //实际帧率比目标帧率小2
+          && m_pEncContext->avgTime > 1000 /  m_pEncContext->pSvcParam->fMaxFrameRate)//实际编码耗时平均值比目标帧率下平均耗时大
+        {
+          //如目标帧率30fps，实际帧率为20fps；
+          //1:avgTime 小于目标平均耗时时间33ms，说明是送来(采集)编码的帧率就是20fps，编码器不慢是采集慢；
+          //2:avgTime 大于目标平均耗时时间33ms，说明是编码的实际帧率就是20fps，编码器慢了
+          
+          WelsLog (&m_pWelsTrace->m_sLogCtx, WELS_LOG_WARNING, "%d,cur fps = %f,avg time %ld ms!", m_pEncContext->bNeedFaster,m_pEncContext->curFps, m_pEncContext->avgTime);
+          m_pEncContext->bNeedFaster = 1;
+        }
+        else
+        {
+          m_pEncContext->bNeedFaster = 0;
+        }
+        m_pEncContext->startTime = 0;
+        m_pEncContext->frameNum = 0;
+        m_pEncContext->totalTime = 0;
+      }
+      else
+      {
+        m_pEncContext->frameNum += 1;
+        m_pEncContext->totalTime += kiCurrentFrameMs;
+        if (m_pEncContext->frameNum <= 1)
+        {
+          if ((kiCurrentFrameMs / 2) > (1000 /  m_pEncContext->pSvcParam->fMaxFrameRate))
+          m_pEncContext->bNeedFaster = 1;
+        }
+      }
+      
+    }
+    else
+    {
+      m_pEncContext->bNeedFaster = 0;
+    }
+  }
   UpdateStatistics (pBsInfo, kiCurrentFrameMs);
 
   ///////////////////for test

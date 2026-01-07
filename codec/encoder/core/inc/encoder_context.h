@@ -235,6 +235,12 @@ typedef struct TagWelsEncCtx {
 #endif
   int64_t            uiLastTimestamp;
   uint8_t*           pDynamicBsBuffer[MAX_THREADS_NUM];
+  int                bNeedFaster;
+  float                curFps;
+  uint64_t            frameNum;
+  int64_t            totalTime;
+  int64_t            avgTime;
+  int64_t            startTime;
 } sWelsEncCtx/*, *PWelsEncCtx*/;
 }
 #endif//sWelsEncCtx_H__

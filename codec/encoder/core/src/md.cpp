@@ -499,6 +499,10 @@ bool MdIntraAnalysisVaaInfo (sWelsEncCtx* pEncCtx, uint8_t* pEncMb) {
   SDqLayer* pCurDqLayer     = pEncCtx->pCurDqLayer;
   const int32_t kiLineSize  = pCurDqLayer->iEncStride[0];
   const int32_t kiVariance  = pEncCtx->pFuncList->pfGetVarianceFromIntraVaa (pEncMb, kiLineSize);
+  if(pEncCtx->bNeedFaster && pEncCtx->eSliceType != I_SLICE)
+  {
+    return (kiVariance >= INTRA_VARIANCE_SAD_THRESHOLD*200);
+  }
   return (kiVariance >= INTRA_VARIANCE_SAD_THRESHOLD);
 }
 
@@ -606,9 +610,10 @@ void MeRefineFracPixel (sWelsEncCtx* pEncCtx, uint8_t* pMemPredInterMb, SWelsME*
   }
 
   iBestHalfPix = REFINE_ME_NO_BEST_HALF_PIXEL;
-
-  pFunc->sMcFuncs.pfLumaHalfpelVer (pRef - kiStrideRef, kiStrideRef, pMeRefine->pHalfPixV, ME_REFINE_BUF_STRIDE, iWidth,
-                                    iHeight + 1);
+  if (0 == pEncCtx->bNeedFaster)
+  {
+    pFunc->sMcFuncs.pfLumaHalfpelVer (pRef - kiStrideRef, kiStrideRef, pMeRefine->pHalfPixV, ME_REFINE_BUF_STRIDE, iWidth,
+                                      iHeight + 1);
 
   //step 1: get [iWidth][iHeight+1] half pixel from vertical filter
   //===========================(0, -2)==============================//
@@ -651,7 +656,14 @@ void MeRefineFracPixel (sWelsEncCtx* pEncCtx, uint8_t* pMemPredInterMb, SWelsME*
     iBestHalfPix = REFINE_ME_HALF_PIXEL_RIGHT;
     pBestPredInter = pMeRefine->pHalfPixH + 1;
   }
-
+  }
+  else
+  {
+    pFunc->sMcFuncs.pfLumaHalfpelVer (pRef - kiStrideRef, kiStrideRef, pMeRefine->pHalfPixV, ME_REFINE_BUF_STRIDE, iWidth,
+                                    iHeight + 1);
+    pFunc->sMcFuncs.pfLumaHalfpelHor (pRef - 1, kiStrideRef, pMeRefine->pHalfPixH, ME_REFINE_BUF_STRIDE, iWidth + 1,
+                                    iHeight);
+  }
   sParams.iBestCost = iBestCost;
   sParams.iBestHalfPix = iBestHalfPix;
   sParams.pRef = pRef;
