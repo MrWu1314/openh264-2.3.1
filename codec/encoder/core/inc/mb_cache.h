@@ -62,6 +62,7 @@ extern const uint8_t g_kuiCache12_8x8RefIdx[4];
 typedef struct TagDCTCoeff {
 //ALIGNED_DECLARE( int16_t, residual_ac[16], 16 ); //I_16x16
 int16_t iLumaBlock[16][16]; //based on block4x4 luma DC/AC
+int16_t iLuma8x8Block[16][16]; //based on block8x8 luma DC/AC
 //ALIGNED_DECLARE( int16_t, iLumaI16x16Dc[16], 16 ); //I_16x16 DC
 int16_t iLumaI16x16Dc[16];
 //ALIGNED_DECLARE( int16_t, iChromaDc[2][4], 16 ); //chroma DC
@@ -76,6 +77,7 @@ ALIGNED_DECLARE (SMVComponentUnit, sMvComponents, 16);
 ALIGNED_DECLARE (int8_t, iNonZeroCoeffCount[48], 16);   // Cache line size
 // int8_t iNonZeroCoeffCount[6 * 8];      // Right luma, Chroma(Left Top Cb, Left btm Cr); must follow by iIntraPredMode!
 ALIGNED_DECLARE (int8_t, iIntraPredMode[48], 16);
+ALIGNED_DECLARE (int8_t, iIntra8x8PredMode[48], 16);
 // must follow with iNonZeroCoeffCount!
 
 int32_t    iSadCost[4];                        //avail 1; unavail 0
@@ -98,6 +100,8 @@ uint8_t* pMemPredBlk4;
 
 uint8_t* pBestPredI4x4Blk4;//I_4x4
 
+uint8_t* pMemPredBlkI8x8[4];
+uint8_t* pBestPredBlkI8x8[4];//I_8x8
 //ALIGNED_DECLARE(uint8_t, pBufferInterPredMe[4][400], 16);//inter type pBuffer for ME h & v & hv
 uint8_t* pBufferInterPredMe;    // [4][400] is enough because only h&v or v&hv or h&hv. but if both h&v&hv is needed when 8 quart pixel, future we have to use [5][400].
 
@@ -108,6 +112,8 @@ bool* pPrevIntra4x4PredModeFlag;
 //pRemIntra4x4PredModeFlag or added by 1 is the best pred_mode
 int8_t* pRemIntra4x4PredModeFlag;
 
+ALIGNED_DECLARE(bool, prevIntra8Size4x4PredModeFlag[16], 16);
+ALIGNED_DECLARE(int8_t, remIntra8Size4x4PredModeFlag[16], 16);
 int32_t     iSadCostSkip[4];      //avail 1; unavail 0
 bool      bMbTypeSkip[4];         //1: skip; 0: non-skip
 int32_t*     pEncSad;

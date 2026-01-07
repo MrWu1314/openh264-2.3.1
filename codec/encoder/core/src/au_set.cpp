@@ -308,7 +308,7 @@ int32_t WelsWriteSpsSyntax (SWelsSPS* pSps, SBitStringAux* pBitStringAux, int32_
   if (pSps->iLevelIdc >= 30)
     d8x8 = 1;
   BsWriteOneBit (pLocalBitStringAux, d8x8/*pSps->bDirect8x8InferenceFlag*/);       // direct_8x8_inference_flag
-
+  pSps->bDirect8x8InferenceFlag = d8x8;
   BsWriteOneBit (pLocalBitStringAux, pSps->bFrameCroppingFlag); // bFrameCroppingFlag
   if (pSps->bFrameCroppingFlag) {
     BsWriteUE (pLocalBitStringAux, pSps->sFrameCrop.iCropLeft);         // frame_crop_left_offset
@@ -460,6 +460,12 @@ int32_t WelsWritePpsSyntax (SWelsPPS* pPps, SBitStringAux* pBitStringAux,
   BsWriteOneBit (pLocalBitStringAux, pPps->bDeblockingFilterControlPresentFlag);
   BsWriteOneBit (pLocalBitStringAux, false/*pPps->bConstainedIntraPredFlag*/);
   BsWriteOneBit (pLocalBitStringAux, false/*pPps->bRedundantPicCntPresentFlag*/);
+  if (pPps->transform_8x8_mode_flag)
+  {
+    BsWriteOneBit (pLocalBitStringAux, pPps->transform_8x8_mode_flag);
+    BsWriteOneBit (pLocalBitStringAux, 0/*pPps->pic_scaling_matrix_present_flag*/);
+    BsWriteSE (pLocalBitStringAux, pPps->uiChromaQpIndexOffset);
+  }
 
   BsRbspTrailingBits (pLocalBitStringAux);
 
@@ -526,9 +532,13 @@ int32_t WelsInitSps (SWelsSPS* pSps, SSpatialLayerConfig* pLayerParam, SSpatialL
   }
   if ((pLayerParam->uiLevelIdc == LEVEL_UNKNOWN) || (pLayerParam->uiLevelIdc < uiLevel)) {
     pLayerParam->uiLevelIdc = uiLevel;
+    if (uiLevel < 30)
+    {
+      pLayerParam->bIntra8x8 = 0;
+    }
   }
   pSps->iLevelIdc = pLayerParam->uiLevelIdc;
-
+  pSps->bIntra8x8 = pLayerParam->bIntra8x8;
   //bGapsInFrameNumValueAllowedFlag is false when only spatial layer number and temporal layer number is 1, and ltr is 0.
   if ((kiDlayerCount == 1) && (pSps->iNumRefFrames == 1))
     pSps->bGapsInFrameNumValueAllowedFlag = false;
@@ -632,6 +642,7 @@ int32_t WelsInitPps (SWelsPPS* pPps,
 
   pPps->uiChromaQpIndexOffset                   = 0;
   pPps->bDeblockingFilterControlPresentFlag     = kbDeblockingFilterPresentFlag;
+  pPps->transform_8x8_mode_flag = pSps->bIntra8x8;
 
   return 0;
 }

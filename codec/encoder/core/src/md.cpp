@@ -66,7 +66,7 @@ void FillNeighborCacheIntra (SMbCache* pMbCache, SMB* pCurMb, int32_t iMbWidth) 
 
     uiNeighborIntra |= LEFT_MB_POS;
 
-    if (IS_INTRA4x4 ((pCurMb - 1)->uiMbType)) {
+    if (IS_INTRA4x4 ((pCurMb - 1)->uiMbType) || IS_INTRA8x8 ((pCurMb - 1)->uiMbType)) {
       int8_t* pLeftMbIntra4x4PredMode = pCurMb->pIntra4x4PredMode - INTRA_4x4_MODE_NUM;
       pMbCache->iIntraPredMode[8] = pLeftMbIntra4x4PredMode[4];
       pMbCache->iIntraPredMode[16] = pLeftMbIntra4x4PredMode[5];
@@ -103,7 +103,7 @@ void FillNeighborCacheIntra (SMbCache* pMbCache, SMB* pCurMb, int32_t iMbWidth) 
 
     uiNeighborIntra |= TOP_MB_POS;
 
-    if (IS_INTRA4x4 (pTopMb->uiMbType)) {
+    if (IS_INTRA4x4 (pTopMb->uiMbType) || IS_INTRA8x8 (pTopMb->uiMbType)) {
       ST32 (pMbCache->iIntraPredMode + 1, LD32 (&pTopMb->pIntra4x4PredMode[0]));
     } else { // if ( 0 == constrained_intra_pred_flag || IS_INTRA16x16( pTopMb->uiMbType ))
       const uint32_t kuiDc32 = 0x02020202;

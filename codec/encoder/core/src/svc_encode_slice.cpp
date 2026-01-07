@@ -523,6 +523,8 @@ int32_t WelsISliceMdEnc (sWelsEncCtx* pEncCtx, SSlice* pSlice) { //pMd + encodin
   SSliceHeaderExt* pSliceHdExt  = &pSlice->sSliceHeaderExt;
   SMB* pMbList                  = pCurLayer->sMbDataP;
   SMB* pCurMb                   = NULL;
+  SMB* pTopMb                   = NULL;
+  SMB* pLeftMb                   = NULL;
   const int32_t kiSliceFirstMbXY = pSliceHdExt->sSliceHeader.iFirstMbInSlice;
   int32_t iNextMbIdx            = kiSliceFirstMbXY;
   const int32_t kiTotalNumMb    = pCurLayer->iMbWidth * pCurLayer->iMbHeight;
@@ -551,8 +553,27 @@ TRY_REENCODING:
     sMd.iLambda = g_kiQpCostTable[pCurMb->uiLumaQp];
     WelsMdIntraMb (pEncCtx, &sMd, pCurMb, pMbCache);
     UpdateNonZeroCountCache (pCurMb, pMbCache);
-
-
+    pCurMb->i_neighbour_transform_size = 0;
+    if (pSliceHdExt->sSliceHeader.pPps->transform_8x8_mode_flag)
+    {
+      int topsize = 0;
+      int leftsize = 0;
+      if (iCurMbIdx >=pCurLayer->iMbWidth &&  pCurMb->uiNeighborAvail & TOP_MB_POS)
+      {
+        pTopMb = &pMbList[ iCurMbIdx - pCurLayer->iMbWidth];  
+        if (pTopMb->b_transform_8x8) topsize = 1;
+      }
+      if (iCurMbIdx % pCurLayer->iMbWidth > 0 && pCurMb->uiNeighborAvail & LEFT_MB_POS)
+      {
+        pLeftMb = &pMbList[ iCurMbIdx - 1];
+        if (pLeftMb->b_transform_8x8) leftsize = 1;
+      }
+      pCurMb->i_neighbour_transform_size = topsize+leftsize;
+      // if(pCurMb->b_transform_8x8)
+      // {
+      //    printf("WelsISliceMdEnc b_transform_8x8 (%dx%d) %d(%d)\n",pCurMb->iMbX,pCurMb->iMbY,pCurMb->b_transform_8x8,pCurMb->i_neighbour_transform_size);
+      // }
+    }
     iEncReturn = pEncCtx->pFuncList->pfWelsSpatialWriteMbSyn (pEncCtx, pSlice, pCurMb);
     if (!pEncCtx->pSvcParam->iEntropyCodingModeFlag) {
       if ((iEncReturn == ENC_RETURN_VLCOVERFLOWFOUND) && (pCurMb->uiLumaQp < 50)) {
@@ -765,6 +786,13 @@ int32_t AllocMbCacheAligned (SMbCache* pMbCache, CMemoryAlign* pMa) {
   WELS_VERIFY_RETURN_IF (1, (NULL == pMbCache->pSkipMb));
   pMbCache->pMemPredBlk4 = (uint8_t*)pMa->WelsMallocz (2 * 16 * sizeof (uint8_t), "pMbCache->pMemPredBlk4");
   WELS_VERIFY_RETURN_IF (1, (NULL == pMbCache->pMemPredBlk4));
+  for (size_t i = 0; i < 4; i++)
+  {
+    char a[64]={0};
+    snprintf(a,64,"pMbCache->pMemPredBlkI8x8[%d]",i);
+    pMbCache->pMemPredBlkI8x8[i] = (uint8_t*)pMa->WelsMallocz (2 * (32*8) * sizeof (uint8_t), a); //width aligned 32
+    WELS_VERIFY_RETURN_IF (1, (NULL == pMbCache->pMemPredBlkI8x8[i]));
+  }
   pMbCache->pBufferInterPredMe = (uint8_t*)pMa->WelsMallocz (4 * 640 * sizeof (uint8_t), "pMbCache->pBufferInterPredMe");
   WELS_VERIFY_RETURN_IF (1, (NULL == pMbCache->pBufferInterPredMe));
   pMbCache->pPrevIntra4x4PredModeFlag = (bool*)pMa->WelsMallocz (16 * sizeof (bool),
@@ -796,6 +824,15 @@ void FreeMbCache (SMbCache* pMbCache, CMemoryAlign* pMa) {
   if (NULL != pMbCache->pMemPredBlk4) {
     pMa->WelsFree (pMbCache->pMemPredBlk4, "pMbCache->pMemPredBlk4");
     pMbCache->pMemPredBlk4 = NULL;
+  }
+  for (size_t i = 0; i < 4; i++)
+  {
+    if (NULL != pMbCache->pMemPredBlkI8x8[i]) {
+      char a[64]={0};
+      snprintf(a,64,"pMbCache->pMemPredBlkI8x8[%d]",i);
+      pMa->WelsFree (pMbCache->pMemPredBlkI8x8[i], a);
+      pMbCache->pMemPredBlkI8x8[i] = NULL;
+    }
   }
   if (NULL != pMbCache->pBufferInterPredMe) {
     pMa->WelsFree (pMbCache->pBufferInterPredMe, "pMbCache->pBufferInterPredMe");
@@ -1832,7 +1869,29 @@ TRY_REENCODING:
     WelsInitInterMDStruc (pCurMb, pMvdCostTable, kiMvdInterTableStride, pMd);
     pEncCtx->pFuncList->pfInterMd (pEncCtx, pMd, pSlice, pCurMb, pMbCache);
     //mb_qp
-
+    pCurMb->i_neighbour_transform_size = 0;
+    if (pCurMb->uiMbType != MB_TYPE_INTRA8x8)
+    {
+      pCurMb->b_transform_8x8 = 0;
+    }
+    if (pSlice->sSliceHeaderExt.sSliceHeader.pPps->transform_8x8_mode_flag)
+    {
+      SMB* pTopMb                   = NULL;
+      SMB* pLeftMb                   = NULL;
+      int topsize = 0;
+      int leftsize = 0;
+      if (iCurMbIdx >=pCurLayer->iMbWidth &&  pCurMb->uiNeighborAvail & TOP_MB_POS)
+      {
+        pTopMb = &pMbList[ iCurMbIdx - pCurLayer->iMbWidth];  
+        if (pTopMb->b_transform_8x8) topsize = 1;
+      }
+      if (iCurMbIdx % pCurLayer->iMbWidth > 0 && pCurMb->uiNeighborAvail & LEFT_MB_POS)
+      {
+        pLeftMb = &pMbList[ iCurMbIdx - 1];
+        if (pLeftMb->b_transform_8x8) leftsize = 1;
+      }
+      pCurMb->i_neighbour_transform_size = topsize+leftsize;
+    }
     //step (4): save from the MD process from future use
     WelsMdInterSaveSadAndRefMbType ((pCurLayer->pDecPic->uiRefMbType), pMbCache, pCurMb, pMd);
 

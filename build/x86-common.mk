@@ -10,6 +10,7 @@ endif
 endif
 ifeq ($(ARCH), x86_64)
 CFLAGS += $(CFLAGS_M64)
+CFLAGS += -DARCH_X64
 LDFLAGS += $(CFLAGS_M64)
 ASMFLAGS_PLATFORM = -DUNIX64
 else

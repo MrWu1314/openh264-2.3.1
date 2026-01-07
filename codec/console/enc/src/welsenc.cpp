@@ -442,6 +442,7 @@ void PrintHelp() {
   printf ("  -slcmd       (Layer) (spatial layer slice mode): pls refer to layerX.cfg for details ( -slcnum: set target slice num; -slcsize: set target slice size constraint ; -slcmbnum: set the first slice mb num under some slice modes) \n");
   printf ("  -trace       (Level)\n");
   printf ("  -fixrc       Enable fix RC overshoot(default: 1)\n");
+  printf ("  -i8x8        Control intra 8x8 (default: -1 auto),0: disable,1: enable\n");
   printf ("\n");
 }
 
@@ -531,6 +532,9 @@ int ParseCommandLine (int argc, char** argv, SSourcePicture* pSrcPic, SEncParamE
 
     else if (!strcmp (pCommand, "-fs") && (n < argc))
       pSvcParam.bEnableFrameSkip = atoi (argv[n++]) ? true : false;
+    
+    else if (!strcmp (pCommand, "-i8x8") && (n < argc))
+      pSvcParam.bIntra8x8 = atoi (argv[n++]);  
 
     else if (!strcmp (pCommand, "-fixrc") && (n < argc))
       pSvcParam.bFixRCOverShoot = atoi (argv[n++]) ? true : false;

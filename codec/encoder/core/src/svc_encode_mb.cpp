@@ -136,6 +136,72 @@ void WelsEncRecI16x16Y (sWelsEncCtx* pEncCtx, SMB* pCurMb, SMbCache* pMbCache) {
     pFuncList->pfCopy16x16Aligned (pPred, kiRecStride, pBestPred, 16);
   }
 }
+void WelsEncRecI8x8Y (sWelsEncCtx* pEncCtx, SMB* pCurMb, SMbCache* pMbCache, uint8_t uiI8x8Idx) {
+  SWelsFuncPtrList* pFuncList   = pEncCtx->pFuncList;
+  SDqLayer* pCurDqLayer         = pEncCtx->pCurDqLayer;
+  int32_t iEncStride            = pCurDqLayer->iEncStride[0];
+  uint8_t uiQp                  = pCurMb->uiLumaQp;
+
+  int16_t* pResI8x8 = pMbCache->pCoeffLevel;
+  uint8_t* pPredI8x8;
+
+  uint8_t* pPred     = pMbCache->SPicData.pCsMb[0];
+  int32_t iRecStride = pCurDqLayer->iCsStride[0];
+
+  uint8_t* pEncMb = pMbCache->SPicData.pEncMb[0];
+  int32_t  i8x8Idx = uiI8x8Idx >> 2;
+  if (uiI8x8Idx == 2 || uiI8x8Idx == 10)
+  {
+    i8x8Idx = uiI8x8Idx / 2;
+    if (uiI8x8Idx == 10) i8x8Idx = 3;
+  }
+  uint32_t uiOffset = g_kuiMbCountScan4Idx[i8x8Idx*4];
+  uint8_t* pBestPred = pMbCache->pBestPredBlkI8x8[i8x8Idx];
+  int16_t* pBlock = pMbCache->pDct->iLuma8x8Block[i8x8Idx*4];
+  int bInter = pEncCtx->eSliceType == I_SLICE ? 0 :1;
+  const int16_t* pMF = g_kiQuant8MF[bInter][uiQp];
+  const int16_t* pBias = g_kiQuant8Bias[bInter][uiQp];
+
+  int32_t* pStrideEncBlockOffset = pEncCtx->pStrideTab->pStrideEncBlockOffset[pEncCtx->uiDependencyId];
+  int32_t* pStrideDecBlockOffset = pEncCtx->pStrideTab->pStrideDecBlockOffset[pEncCtx->uiDependencyId][0 ==
+                                   pEncCtx->uiTemporalId];
+  int32_t iNoneZeroCount = 0;
+  int32_t bNoneZeroCount = 0;
+  ALIGNED_DECLARE (uint8_t, encData[16*8], 32);
+  pFuncList->pfCopy8x8Aligned (encData, 16, & (pEncMb[pStrideEncBlockOffset[i8x8Idx*4]]), iEncStride);
+  pFuncList->pfDctT8 (pResI8x8, encData, pBestPred);
+  bNoneZeroCount = pFuncList->pfQuantization8x8 (pResI8x8, (uint16_t*)pMF, (uint16_t*)pBias);//pFF, pMF
+  pFuncList->pfScan8x8 (pBlock, pResI8x8);
+
+  if (bNoneZeroCount)
+  {
+    iNoneZeroCount = pFuncList->pfGetNoneZeroCount (pBlock);
+    iNoneZeroCount += pFuncList->pfGetNoneZeroCount (pBlock+16);
+    iNoneZeroCount += pFuncList->pfGetNoneZeroCount (pBlock+32);
+    iNoneZeroCount += pFuncList->pfGetNoneZeroCount (pBlock+48);
+    pCurMb->pIntra8x8NonZeroCount[uiOffset] = iNoneZeroCount;
+    pCurMb->pIntra8x8NonZeroCount[uiOffset+1] = iNoneZeroCount;
+    pCurMb->pIntra8x8NonZeroCount[uiOffset+4] = iNoneZeroCount;
+    pCurMb->pIntra8x8NonZeroCount[uiOffset+5] = iNoneZeroCount;
+  }
+  else
+  {
+    pCurMb->pIntra8x8NonZeroCount[uiOffset] = 0;
+    pCurMb->pIntra8x8NonZeroCount[uiOffset+1] = 0;
+    pCurMb->pIntra8x8NonZeroCount[uiOffset+4] = 0;
+    pCurMb->pIntra8x8NonZeroCount[uiOffset+5] = 0;
+  }
+  int offset = pStrideDecBlockOffset[i8x8Idx*4];
+  pPredI8x8 = pPred + offset;
+  if (bNoneZeroCount) {
+    pCurMb->uiCbp |= 1 << (i8x8Idx);
+    pCurMb->uiCbp8x8 |= 1 << (i8x8Idx);
+    pFuncList->pfDequantization8x8 (pResI8x8, g_kuiDequantCoeff8x8_32,uiQp);
+    pFuncList->pfIDctT8 (pPredI8x8, iRecStride, pBestPred, 32, pResI8x8);
+  } else
+    pFuncList->pfCopy8x8Aligned (pPredI8x8, iRecStride, pBestPred, 32);
+}
+
 void WelsEncRecI4x4Y (sWelsEncCtx* pEncCtx, SMB* pCurMb, SMbCache* pMbCache, uint8_t uiI4x4Idx) {
   SWelsFuncPtrList* pFuncList   = pEncCtx->pFuncList;
   SDqLayer* pCurDqLayer         = pEncCtx->pCurDqLayer;

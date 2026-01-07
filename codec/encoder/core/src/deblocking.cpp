@@ -114,7 +114,18 @@ static const uint8_t g_kuiTableBIdx[2][8] = {
     12, 13, 14, 15
   }, // table_bn_idx
 };
-
+static const uint8_t g_kuiTableB8x8Idx[2][16] = {
+  {
+    0,  1,  4,  5,  8,  9,  12, 13,   // 0   1 |  2  3
+    2,  3,  6,  7, 10, 11,  14, 15    // 4   5 |  6  7
+  },                                  // ------------
+  // 8   9 | 10 11
+  {
+    // 12 13 | 14 15
+    0,  1,  4,  5,  2,  3,  6,  7,
+    8,  9,  12, 13, 10, 11, 14, 15
+  },
+};
 #define TC0_TBL_LOOKUP(iTc, iIdexA, pBS, bchroma) \
 {\
   iTc[0] = g_kiTc0Table(iIdexA)[pBS[0]] + bchroma;\
@@ -155,7 +166,27 @@ void inline DeblockingBSInsideMBAvsbase (int8_t* pNnzTab, uint8_t uiBS[2][4][4],
 void inline DeblockingBSInsideMBNormal (SMB* pCurMb, uint8_t uiBS[2][4][4], int8_t* pNnzTab) {
   uint32_t uiNnz32b0, uiNnz32b1, uiNnz32b2, uiNnz32b3;
   ENFORCE_STACK_ALIGN_1D (uint8_t, uiBsx4, 4, 4);
+  int8_t i8x8NnzTab[4];
+  if (pCurMb->uiMbType==MB_TYPE_INTRA8x8)
+  {
+    for (int32_t i = 0; i < 4; i++) {
+      int32_t iBlkIdx = i << 2;
+      i8x8NnzTab[i] = (pNnzTab[g_kuiMbCountScan4Idx[iBlkIdx]] | pNnzTab[g_kuiMbCountScan4Idx[iBlkIdx + 1]] |
+                       pNnzTab[g_kuiMbCountScan4Idx[iBlkIdx + 2]] | pNnzTab[g_kuiMbCountScan4Idx[iBlkIdx + 3]]);
+    }
+    //vertical
+    uiBS[0][2][0] = uiBS[0][2][1] = BS_EDGE ((i8x8NnzTab[0] | i8x8NnzTab[1]), iRefIdx, pCurMb->sMv,
+                                           g_kuiMbCountScan4Idx[1 << 2], g_kuiMbCountScan4Idx[0]);
+    uiBS[0][2][2] = uiBS[0][2][3] = BS_EDGE ((i8x8NnzTab[2] | i8x8NnzTab[3]), iRefIdx, pCurMb->sMv,
+                                           g_kuiMbCountScan4Idx[3 << 2], g_kuiMbCountScan4Idx[2 << 2]);
 
+    //horizontal
+    uiBS[1][2][0] = uiBS[1][2][1] = BS_EDGE ((i8x8NnzTab[0] | i8x8NnzTab[2]), iRefIdx, pCurMb->sMv,
+                                           g_kuiMbCountScan4Idx[2 << 2], g_kuiMbCountScan4Idx[0]);
+    uiBS[1][2][2] = uiBS[1][2][3] = BS_EDGE ((i8x8NnzTab[1] | i8x8NnzTab[3]), iRefIdx, pCurMb->sMv,
+                                           g_kuiMbCountScan4Idx[3 << 2], g_kuiMbCountScan4Idx[1 << 2]);
+    return;
+  }
   uiNnz32b0 = * (uint32_t*) (pNnzTab + 0);
   uiNnz32b1 = * (uint32_t*) (pNnzTab + 4);
   uiNnz32b2 = * (uint32_t*) (pNnzTab + 8);
@@ -206,25 +237,91 @@ void inline DeblockingBSInsideMBNormal (SMB* pCurMb, uint8_t uiBS[2][4][4], int8
 }
 
 uint32_t DeblockingBSMarginalMBAvcbase (SMB* pCurMb, SMB* pNeighMb, int32_t iEdge) {
-  int32_t i;
+  int32_t i,j;
   uint32_t uiBSx4;
   uint8_t* pBS = (uint8_t*) (&uiBSx4);
   const uint8_t* pBIdx  = &g_kuiTableBIdx[iEdge][0];
   const uint8_t* pBnIdx = &g_kuiTableBIdx[iEdge][4];
+  const uint8_t* pB8x8Idx   = &g_kuiTableB8x8Idx[iEdge][0];
+  const uint8_t* pBn8x8Idx  = &g_kuiTableB8x8Idx[iEdge][8];
 
-
-  for (i = 0; i < 4; i++) {
-    if (pCurMb->pNonZeroCount[*pBIdx] | pNeighMb->pNonZeroCount[*pBnIdx]) {
-      pBS[i] = 2;
-    } else {
-      pBS[i] =
+  if (pCurMb->uiMbType==MB_TYPE_INTRA8x8 && pNeighMb->uiMbType==MB_TYPE_INTRA8x8)
+  {
+    for (i = 0; i < 2; i++) {
+      uint8_t uiNzc = 0;
+      for (j = 0; uiNzc == 0 && j < 4; j++) {
+        uiNzc |= (pCurMb->pNonZeroCount[* (pB8x8Idx + j)] | pNeighMb->pNonZeroCount[* (pBn8x8Idx + j)]);
+      }
+      if (uiNzc) {
+        pBS[i << 1] = pBS[1 + (i << 1)] = 2;
+      } else {
+        pBS[i << 1] = pBS[1 + (i << 1)] = 
 #ifndef SINGLE_REF_FRAME
-        (pCurMb->uiRefIndex[g_kiTableBlock8x8Idx[1][iEdge][i]] - pNeighMb->uiRefIndex[g_kiTableBlock8x8NIdx[1][iEdge][i]]) ||
+        (pCurMb->uiRefIndex[g_kiTableBlock8x8Idx[1][iEdge][2*i]] - pNeighMb->uiRefIndex[g_kiTableBlock8x8NIdx[1][iEdge][2*i]]) ||
 #endif
-        MB_BS_MV (pCurMb->sMv, pNeighMb->sMv, *pBIdx, *pBnIdx);
+        MB_BS_MV (pCurMb->sMv, pNeighMb->sMv, *pB8x8Idx, *pBn8x8Idx);
+      }
+      pB8x8Idx += 4;
+      pBn8x8Idx += 4;
     }
-    pBIdx++;
-    pBnIdx++;
+  }
+  else if(pCurMb->uiMbType==MB_TYPE_INTRA8x8)
+  {
+    for (i = 0; i < 2; i++) {
+      uint8_t uiNzc = 0;
+      for (j = 0; uiNzc == 0 && j < 4; j++) {
+        uiNzc |= (pCurMb->pNonZeroCount[* (pB8x8Idx + j)]);
+      }
+      for (j = 0; j < 2; j++) {
+        if (uiNzc | pNeighMb->pNonZeroCount[* (pBnIdx)]) {
+          pBS[j + (i << 1)] = 2;
+        } else {
+          pBS[j + (i << 1)] = 
+  #ifndef SINGLE_REF_FRAME
+          (pCurMb->uiRefIndex[g_kiTableBlock8x8Idx[1][iEdge][2*i + j]] - pNeighMb->uiRefIndex[g_kiTableBlock8x8NIdx[1][iEdge][2*i + j]]) ||
+  #endif
+          MB_BS_MV (pCurMb->sMv, pNeighMb->sMv, *pB8x8Idx, *pBnIdx);
+        }
+        pBnIdx += 1;
+      }
+      pB8x8Idx += 4;
+    }
+  }
+  else if(pNeighMb->uiMbType==MB_TYPE_INTRA8x8)
+  {
+    for (i = 0; i < 2; i++) {
+      uint8_t uiNzc = 0;
+      for (j = 0; uiNzc == 0 && j < 4; j++) {
+        uiNzc |= (pNeighMb->pNonZeroCount[* (pBn8x8Idx + j)]);
+      }
+      for (j = 0; j < 2; j++) {
+        if (uiNzc | pCurMb->pNonZeroCount[* (pBIdx)]) {
+          pBS[j + (i << 1)] = 2;
+        } else {
+          pBS[j + (i << 1)] = 
+  #ifndef SINGLE_REF_FRAME
+          (pCurMb->uiRefIndex[g_kiTableBlock8x8Idx[1][iEdge][2*i + j]] - pNeighMb->uiRefIndex[g_kiTableBlock8x8NIdx[1][iEdge][2*i + j]]) ||
+  #endif
+          MB_BS_MV (pCurMb->sMv, pNeighMb->sMv, *pBIdx, *pBn8x8Idx);
+        }
+        pBIdx += 1;
+      }
+      pBn8x8Idx += 4;
+    }
+  } else {
+    for (i = 0; i < 4; i++) {
+        if (pCurMb->pNonZeroCount[*pBIdx] | pNeighMb->pNonZeroCount[*pBnIdx]) {
+          pBS[i] = 2;
+        } else {
+          pBS[i] =
+    #ifndef SINGLE_REF_FRAME
+            (pCurMb->uiRefIndex[g_kiTableBlock8x8Idx[1][iEdge][i]] - pNeighMb->uiRefIndex[g_kiTableBlock8x8NIdx[1][iEdge][i]]) ||
+    #endif
+            MB_BS_MV (pCurMb->sMv, pNeighMb->sMv, *pBIdx, *pBnIdx);
+        }
+        pBIdx++;
+        pBnIdx++;
+      }
   }
   return uiBSx4;
 }
@@ -393,7 +490,7 @@ void DeblockingInterMb (DeblockingFunc* pfDeblocking, SMB* pCurMb, SDeblockingFi
   pFilter->uiLumaQP = iCurLumaQp;
   pFilter->uiChromaQP = iCurChromaQp;
 
-  if (* (uint32_t*)uiBS[0][1] != 0) {
+  if (* (uint32_t*)uiBS[0][1] != 0 && pCurMb->uiMbType!=MB_TYPE_INTRA8x8) {
     FilteringEdgeLumaV (pfDeblocking, pFilter, &pDestY[1 << 2], iLineSize, uiBS[0][1]);
   }
 
@@ -402,7 +499,7 @@ void DeblockingInterMb (DeblockingFunc* pfDeblocking, SMB* pCurMb, SDeblockingFi
     FilteringEdgeChromaV (pfDeblocking, pFilter, &pDestCb[2 << 1], &pDestCr[2 << 1], iLineSizeUV, uiBS[0][2]);
   }
 
-  if (* (uint32_t*)uiBS[0][3] != 0) {
+  if (* (uint32_t*)uiBS[0][3] != 0 && pCurMb->uiMbType!=MB_TYPE_INTRA8x8) {
     FilteringEdgeLumaV (pfDeblocking, pFilter, &pDestY[3 << 2], iLineSize, uiBS[0][3]);
   }
 
@@ -424,7 +521,7 @@ void DeblockingInterMb (DeblockingFunc* pfDeblocking, SMB* pCurMb, SDeblockingFi
   pFilter->uiLumaQP = iCurLumaQp;
   pFilter->uiChromaQP = iCurChromaQp;
 
-  if (* (uint32_t*)uiBS[1][1] != 0) {
+  if (* (uint32_t*)uiBS[1][1] != 0 && pCurMb->uiMbType!=MB_TYPE_INTRA8x8) {
     FilteringEdgeLumaH (pfDeblocking, pFilter, &pDestY[ (1 << 2)*iLineSize], iLineSize, uiBS[1][1]);
   }
 
@@ -434,7 +531,7 @@ void DeblockingInterMb (DeblockingFunc* pfDeblocking, SMB* pCurMb, SDeblockingFi
                           iLineSizeUV, uiBS[1][2]);
   }
 
-  if (* (uint32_t*)uiBS[1][3] != 0) {
+  if (* (uint32_t*)uiBS[1][3] != 0 && pCurMb->uiMbType!=MB_TYPE_INTRA8x8) {
     FilteringEdgeLumaH (pfDeblocking, pFilter, &pDestY[ (3 << 2)*iLineSize], iLineSize, uiBS[1][3]);
   }
 }
@@ -475,8 +572,10 @@ void FilteringEdgeLumaHV (DeblockingFunc* pfDeblocking, SMB* pCurMb, SDeblocking
                           iBeta);
   if (iAlpha | iBeta) {
     TC0_TBL_LOOKUP (iTc, iIdexA, uiBSx4, 0);
+    if (pCurMb->uiMbType!=MB_TYPE_INTRA8x8)
     pfDeblocking->pfLumaDeblockingLT4Hor (&pDestY[1 << 2], iLineSize, iAlpha, iBeta, iTc);
     pfDeblocking->pfLumaDeblockingLT4Hor (&pDestY[2 << 2], iLineSize, iAlpha, iBeta, iTc);
+    if (pCurMb->uiMbType!=MB_TYPE_INTRA8x8)
     pfDeblocking->pfLumaDeblockingLT4Hor (&pDestY[3 << 2], iLineSize, iAlpha, iBeta, iTc);
 
   }
@@ -489,8 +588,10 @@ void FilteringEdgeLumaHV (DeblockingFunc* pfDeblocking, SMB* pCurMb, SDeblocking
 
   pFilter->uiLumaQP   = iCurQp;
   if (iAlpha | iBeta) {
+    if (pCurMb->uiMbType!=MB_TYPE_INTRA8x8)
     pfDeblocking->pfLumaDeblockingLT4Ver (&pDestY[ (1 << 2)*iLineSize], iLineSize, iAlpha, iBeta, iTc);
     pfDeblocking->pfLumaDeblockingLT4Ver (&pDestY[ (2 << 2)*iLineSize], iLineSize, iAlpha, iBeta, iTc);
+    if (pCurMb->uiMbType!=MB_TYPE_INTRA8x8)
     pfDeblocking->pfLumaDeblockingLT4Ver (&pDestY[ (3 << 2)*iLineSize], iLineSize, iAlpha, iBeta, iTc);
   }
 }
@@ -642,6 +743,7 @@ void DeblockingMbAvcbase (SWelsFuncPtrList* pFunc, SMB* pCurMb, SDeblockingFilte
 
   switch (uiCurMbType) {
   case MB_TYPE_INTRA4x4:
+  case MB_TYPE_INTRA8x8:
   case MB_TYPE_INTRA16x16:
   case MB_TYPE_INTRA_PCM:
     DeblockingIntraMb (&pFunc->pfDeblocking, pCurMb, pFilter);

@@ -57,10 +57,12 @@ typedef struct TagWelsMD SWelsMD;
 
 typedef void (*PSetMemoryZero) (void* pDst, int32_t iSize);
 typedef void (*PDctFunc) (int16_t* pDct, uint8_t* pSample1, int32_t iStride1, uint8_t* pSample2, int32_t iStride2);
+typedef void (*PDct8Func) (int16_t* pDct, uint8_t* pSample1, uint8_t* pSample2);
 
 typedef void (*PCopyFunc) (uint8_t* pDst, int32_t iStrideD, uint8_t* pSrc, int32_t iStrideS);
 typedef void (*PIDctFunc) (uint8_t* pRec, int32_t iStride, uint8_t* pPred, int32_t iPredStride, int16_t* pRes);
 typedef void (*PDeQuantizationFunc) (int16_t* pRes, const uint16_t* kpQpTable);
+typedef void (*PDeQuantizationFunc8x8) (int16_t dct[64],  int32_t dequant_mf[6][64], int i_qp);
 typedef void (*PDeQuantizationHadamardFunc) (int16_t* pRes, const uint16_t kuiMF);
 typedef int32_t (*PGetNoneZeroCountFunc) (int16_t* pLevel);
 
@@ -69,6 +71,7 @@ typedef int32_t (*PCalculateSingleCtrFunc) (int16_t* pDct);
 
 typedef void (*PTransformHadamard4x4Func) (int16_t* pLumaDc, int16_t* pDct);
 typedef void (*PQuantizationFunc) (int16_t* pDct, const int16_t* pFF, const int16_t* pMF);
+typedef int (*PQuantizationFuncI8x8) (int16_t* pDct,  uint16_t* pFF, uint16_t* pMF);
 typedef void (*PQuantizationMaxFunc) (int16_t* pDct, const int16_t* pFF, const int16_t* pMF, int16_t* pMax);
 typedef void (*PQuantizationDcFunc) (int16_t* pDct, int16_t iFF,  int16_t iMF);
 typedef int32_t (*PQuantizationSkipFunc) (int16_t* pDct, int16_t iFF,  int16_t iMF);
@@ -132,6 +135,7 @@ typedef int32_t (*PIntraPred16x16Combined3Func) (uint8_t*, int32_t, uint8_t*, in
 typedef int32_t (*PIntraPred8x8Combined3Func) (uint8_t*, int32_t, uint8_t*, int32_t, int32_t*, int32_t, uint8_t*,
     uint8_t*, uint8_t*);
 
+typedef int32_t (*PIntraPredI8x8Combined3Func) (uint8_t *fenc, uint8_t edge[36], int res[3]);
 typedef uint32_t (*PSampleSadHor8Func) (uint8_t*, int32_t, uint8_t*, int32_t, uint16_t*, int32_t*);
 typedef void (*PMotionSearchFunc) (SWelsFuncPtrList* pFuncList, SDqLayer* pCurDqLayer, SWelsME* pMe,
                                    SSlice* pSlice);
@@ -174,7 +178,10 @@ typedef struct TagSampleDealingFunc {
   PIntraPred16x16Combined3Func   pfIntra16x16Combined3;
   PIntraPred8x8Combined3Func       pfIntra8x8Combined3;
   PIntraPred4x4Combined3Func       pfIntra4x4Combined3;
+  PIntraPredI8x8Combined3Func       pfIntraI8x8Combined3;
 } SSampleDealingFunc;
+typedef void (*PIntraPredict8x8)( uint8_t *src, uint8_t edge[36] );
+typedef void (*PIntraPredict_8x8_filter)( uint8_t *src, uint8_t edge[36], int i_neighbor, int i_filters,int32_t kiStride);
 typedef void (*PGetIntraPredFunc) (uint8_t* pPrediction, uint8_t* pRef, const int32_t kiStride);
 
 typedef int32_t (*PGetVarianceFromIntraVaaFunc) (uint8_t* pSampelY, const int32_t kiStride);
@@ -219,6 +226,8 @@ struct TagWelsFuncPointerList {
   PGetIntraPredFunc     pfGetLumaI16x16Pred[I16_PRED_DC_A];
   PGetIntraPredFunc     pfGetLumaI4x4Pred[I4_PRED_A];
   PGetIntraPredFunc     pfGetChromaPred[C_PRED_A];
+  PIntraPredict8x8   pfGetLumaI8x8Pred[I4_PRED_A]; 
+  PIntraPredict_8x8_filter predict_8x8_filter;
 
   PSampleSadHor8Func    pfSampleSadHor8[2];     // 1: for 16x16 square; 0: for 8x8 square
   PMotionSearchFunc
@@ -245,12 +254,14 @@ struct TagWelsFuncPointerList {
   PCopyFunc      pfCopy4x8;    //not sure if aligned or not, need further tune
 
   PDctFunc          pfDctT4;
-  PDctFunc                pfDctFourT4;
+  PDctFunc          pfDctFourT4;
 
+  PDct8Func          pfDctT8;
   PCalculateSingleCtrFunc        pfCalculateSingleCtr4x4;
   PScanFunc        pfScan4x4;    //DC/AC
   PScanFunc        pfScan4x4Ac;
-
+  PScanFunc        pfScan8x8;    
+  PQuantizationFuncI8x8            pfQuantization8x8;
   PQuantizationFunc                pfQuantization4x4;
   PQuantizationFunc                pfQuantizationFour4x4;
   PQuantizationDcFunc              pfQuantizationDc4x4;
@@ -261,14 +272,14 @@ struct TagWelsFuncPointerList {
   PTransformHadamard4x4Func   pfTransformHadamard4x4Dc;
 
   PGetNoneZeroCountFunc          pfGetNoneZeroCount;
-
+  PDeQuantizationFunc8x8           pfDequantization8x8;
   PDeQuantizationFunc              pfDequantization4x4;
   PDeQuantizationFunc                pfDequantizationFour4x4;
   PDeQuantizationHadamardFunc    pfDequantizationIHadamard4x4;
   PIDctFunc                              pfIDctFourT4;
   PIDctFunc                              pfIDctT4;
   PIDctFunc                              pfIDctI16x16Dc;
-
+  PIDctFunc                              pfIDctT8;
 
 
   // OPTI: if MT under diff uiSliceMode, need change here

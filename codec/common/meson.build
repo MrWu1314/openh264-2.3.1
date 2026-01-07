@@ -30,6 +30,13 @@ if cpu_family in ['x86', 'x86_64']
     'x86/mc_luma.asm',
     'x86/satd_sad.asm',
     'x86/vaa.asm',
+    'x86/const-a.asm',
+    'x86/x86inc.asm',
+    'x86/x86util.asm',
+    'x86/intra_pred_x264.asm',
+    'x86/quant_x264.asm',
+    'x86/dct64_x264.asm',
+    'x86/dct_x264.asm',
   ]
   objs_asm += asm_gen.process(asm_sources)
 elif cpu_family == 'arm'

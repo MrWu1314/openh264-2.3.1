@@ -75,6 +75,9 @@ ENCODER_ASM_ARM64_SRCS=\
 	$(ENCODER_SRCDIR)/core/arm64/pixel_aarch64_neon.S\
 	$(ENCODER_SRCDIR)/core/arm64/reconstruct_aarch64_neon.S\
 	$(ENCODER_SRCDIR)/core/arm64/svc_motion_estimation_aarch64_neon.S\
+	$(ENCODER_SRCDIR)/core/arm64/predict_x264.S\
+	$(ENCODER_SRCDIR)/core/arm64/dct_x264.S\
+	$(ENCODER_SRCDIR)/core/arm64/quant_x264.S\
 
 ENCODER_OBJSARM64 += $(ENCODER_ASM_ARM64_SRCS:.S=.$(OBJ))
 ifeq ($(ASM_ARCH), arm64)

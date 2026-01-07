@@ -43,7 +43,7 @@
 #include "cpu_core.h"
 #include "intra_pred_common.h"
 #include "get_intra_predictor.h"
-
+#include <cstdio>
 namespace WelsEnc {
 #define I4x4_COUNT 4
 #define I8x8_COUNT 8
@@ -611,7 +611,312 @@ void WelsI16x16LumaPredDcNA_c (uint8_t* pPred, uint8_t* pRef, const int32_t kiSt
   memset (pPred, 0x80, 256);
 }
 
-void WelsInitIntraPredFuncs (SWelsFuncPtrList* pFuncList, const uint32_t kuiCpuFlag) {
+//I8x8LumaPred
+/****************************************************************************
+ * 8x8 prediction for intra luma block
+ ****************************************************************************/
+typedef union { uint32_t i; uint16_t w[2]; uint8_t  b[4]; }  tmp_union32_t;
+enum macroblock_position_e
+{
+    MB_LEFT     = 0x01,
+    MB_TOP      = 0x02,
+    MB_TOPRIGHT = 0x04,
+    MB_TOPLEFT  = 0x08,
+
+    MB_PRIVATE  = 0x10,
+    ALL_NEIGHBORS = 0xf,
+};
+//#define FDEC_STRIDE 32
+#define SRC(x,y) src[(x)+(y)*stride]
+#define M32(src) (((tmp_union32_t*)(src))->i)
+#define PIXEL_SPLAT_X4(x) ((x)*0x01010101U)
+#define MPIXEL_X4(src) M32(src)
+#define F1(a,b)   (((a)+(b)+1)>>1)
+#define F2(a,b,c) (((a)+2*(b)+(c)+2)>>2)
+#define PL(y) \
+    edge[14-y] = F2(SRC(-1,y-1), SRC(-1,y), SRC(-1,y+1));
+#define PT(x) \
+    edge[16+x] = F2(SRC(x-1,-1), SRC(x,-1), SRC(x+1,-1));
+
+void predict_8x8_filter_c( uint8_t *src,uint8_t edge[36], int i_neighbor, int i_filters,int stride)
+{
+    /* edge[7..14] = l7..l0
+     * edge[15] = lt
+     * edge[16..31] = t0 .. t15
+     * edge[32] = t15 */
+
+    int have_lt = i_neighbor & MB_TOPLEFT;
+    if( i_filters & MB_LEFT )
+    {
+        edge[15] = (SRC(0,-1) + 2*SRC(-1,-1) + SRC(-1,0) + 2) >> 2;
+        edge[14] = ((have_lt ? SRC(-1,-1) : SRC(-1,0))
+                 + 2*SRC(-1,0) + SRC(-1,1) + 2) >> 2;
+        PL(1) PL(2) PL(3) PL(4) PL(5) PL(6)
+        edge[6] =
+        edge[7] = (SRC(-1,6) + 3*SRC(-1,7) + 2) >> 2;
+    }
+
+    if( i_filters & MB_TOP )
+    {
+        int have_tr = i_neighbor & MB_TOPRIGHT;
+        edge[16] = ((have_lt ? SRC(-1,-1) : SRC(0,-1))
+                 + 2*SRC(0,-1) + SRC(1,-1) + 2) >> 2;
+        PT(1) PT(2) PT(3) PT(4) PT(5) PT(6)
+        edge[23] = (SRC(6,-1) + 2*SRC(7,-1)
+                 + (have_tr ? SRC(8,-1) : SRC(7,-1)) + 2) >> 2;
+
+        if( i_filters & MB_TOPRIGHT )
+        {
+            if( have_tr )
+            {
+                PT(8) PT(9) PT(10) PT(11) PT(12) PT(13) PT(14)
+                edge[31] =
+                edge[32] = (SRC(14,-1) + 3*SRC(15,-1) + 2) >> 2;
+            }
+            else
+            {
+                MPIXEL_X4( edge+24 ) = PIXEL_SPLAT_X4( SRC(7,-1) );
+                MPIXEL_X4( edge+28 ) = PIXEL_SPLAT_X4( SRC(7,-1) );
+                edge[32] = SRC(7,-1);
+            }
+        }
+    }
+}
+
+#undef PL
+#undef PT
+#undef SRC
+
+#define SRC(x,y) src[(x)+(y)*FDEC_STRIDE]
+#define PL(y) \
+    int l##y = edge[14-y];
+#define PT(x) \
+    int t##x = edge[16+x];
+#define PREDICT_8x8_LOAD_TOPLEFT \
+    int lt = edge[15];
+#define PREDICT_8x8_LOAD_LEFT \
+    PL(0) PL(1) PL(2) PL(3) PL(4) PL(5) PL(6) PL(7)
+#define PREDICT_8x8_LOAD_TOP \
+    PT(0) PT(1) PT(2) PT(3) PT(4) PT(5) PT(6) PT(7)
+#define PREDICT_8x8_LOAD_TOPRIGHT \
+    PT(8) PT(9) PT(10) PT(11) PT(12) PT(13) PT(14) PT(15)
+
+#define PREDICT_8x8_DC(v) \
+    for( int y = 0; y < 8; y++ ) { \
+        MPIXEL_X4( src+0 ) = v; \
+        MPIXEL_X4( src+4 ) = v; \
+        src += FDEC_STRIDE; \
+    }
+#define SRC_X4(x,y) MPIXEL_X4( &SRC(x,y) )
+
+#define BIT_DEPTH 8
+#define FDEC_STRIDE 32 //
+static void predict_8x8_dc_128_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_DC( PIXEL_SPLAT_X4( 1 << (BIT_DEPTH-1) ) );
+}
+static void predict_8x8_dc_left_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_LOAD_LEFT
+    uint32_t dc = PIXEL_SPLAT_X4( (l0+l1+l2+l3+l4+l5+l6+l7+4) >> 3 );
+    PREDICT_8x8_DC( dc );
+}
+static void predict_8x8_dc_top_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_LOAD_TOP
+    uint32_t dc = PIXEL_SPLAT_X4( (t0+t1+t2+t3+t4+t5+t6+t7+4) >> 3 );
+    PREDICT_8x8_DC( dc );
+}
+static void predict_8x8_dc_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_LOAD_LEFT
+    PREDICT_8x8_LOAD_TOP
+    uint32_t dc = PIXEL_SPLAT_X4( (l0+l1+l2+l3+l4+l5+l6+l7+t0+t1+t2+t3+t4+t5+t6+t7+8) >> 4 );
+    PREDICT_8x8_DC( dc );
+}
+static void predict_8x8_h_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_LOAD_LEFT
+#define ROW(y) MPIXEL_X4( src+y*FDEC_STRIDE+0 ) =\
+               MPIXEL_X4( src+y*FDEC_STRIDE+4 ) = PIXEL_SPLAT_X4( l##y );
+    ROW(0); ROW(1); ROW(2); ROW(3); ROW(4); ROW(5); ROW(6); ROW(7);
+#undef ROW
+}
+static void predict_8x8_v_c( uint8_t *src, uint8_t edge[36] )
+{
+    uint32_t top[2] = { MPIXEL_X4( edge+16 ),
+                      MPIXEL_X4( edge+20 ) };
+    for( int y = 0; y < 8; y++ )
+    {
+        MPIXEL_X4( src+y*FDEC_STRIDE+0 ) = top[0];
+        MPIXEL_X4( src+y*FDEC_STRIDE+4 ) = top[1];
+    }
+}
+static void predict_8x8_ddl_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_LOAD_TOP
+    PREDICT_8x8_LOAD_TOPRIGHT
+    SRC(0,0)= F2(t0,t1,t2);
+    SRC(0,1)=SRC(1,0)= F2(t1,t2,t3);
+    SRC(0,2)=SRC(1,1)=SRC(2,0)= F2(t2,t3,t4);
+    SRC(0,3)=SRC(1,2)=SRC(2,1)=SRC(3,0)= F2(t3,t4,t5);
+    SRC(0,4)=SRC(1,3)=SRC(2,2)=SRC(3,1)=SRC(4,0)= F2(t4,t5,t6);
+    SRC(0,5)=SRC(1,4)=SRC(2,3)=SRC(3,2)=SRC(4,1)=SRC(5,0)= F2(t5,t6,t7);
+    SRC(0,6)=SRC(1,5)=SRC(2,4)=SRC(3,3)=SRC(4,2)=SRC(5,1)=SRC(6,0)= F2(t6,t7,t8);
+    SRC(0,7)=SRC(1,6)=SRC(2,5)=SRC(3,4)=SRC(4,3)=SRC(5,2)=SRC(6,1)=SRC(7,0)= F2(t7,t8,t9);
+    SRC(1,7)=SRC(2,6)=SRC(3,5)=SRC(4,4)=SRC(5,3)=SRC(6,2)=SRC(7,1)= F2(t8,t9,t10);
+    SRC(2,7)=SRC(3,6)=SRC(4,5)=SRC(5,4)=SRC(6,3)=SRC(7,2)= F2(t9,t10,t11);
+    SRC(3,7)=SRC(4,6)=SRC(5,5)=SRC(6,4)=SRC(7,3)= F2(t10,t11,t12);
+    SRC(4,7)=SRC(5,6)=SRC(6,5)=SRC(7,4)= F2(t11,t12,t13);
+    SRC(5,7)=SRC(6,6)=SRC(7,5)= F2(t12,t13,t14);
+    SRC(6,7)=SRC(7,6)= F2(t13,t14,t15);
+    SRC(7,7)= F2(t14,t15,t15);
+}
+static void predict_8x8_ddr_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_LOAD_TOP
+    PREDICT_8x8_LOAD_LEFT
+    PREDICT_8x8_LOAD_TOPLEFT
+    SRC(0,7)= F2(l7,l6,l5);
+    SRC(0,6)=SRC(1,7)= F2(l6,l5,l4);
+    SRC(0,5)=SRC(1,6)=SRC(2,7)= F2(l5,l4,l3);
+    SRC(0,4)=SRC(1,5)=SRC(2,6)=SRC(3,7)= F2(l4,l3,l2);
+    SRC(0,3)=SRC(1,4)=SRC(2,5)=SRC(3,6)=SRC(4,7)= F2(l3,l2,l1);
+    SRC(0,2)=SRC(1,3)=SRC(2,4)=SRC(3,5)=SRC(4,6)=SRC(5,7)= F2(l2,l1,l0);
+    SRC(0,1)=SRC(1,2)=SRC(2,3)=SRC(3,4)=SRC(4,5)=SRC(5,6)=SRC(6,7)= F2(l1,l0,lt);
+    SRC(0,0)=SRC(1,1)=SRC(2,2)=SRC(3,3)=SRC(4,4)=SRC(5,5)=SRC(6,6)=SRC(7,7)= F2(l0,lt,t0);
+    SRC(1,0)=SRC(2,1)=SRC(3,2)=SRC(4,3)=SRC(5,4)=SRC(6,5)=SRC(7,6)= F2(lt,t0,t1);
+    SRC(2,0)=SRC(3,1)=SRC(4,2)=SRC(5,3)=SRC(6,4)=SRC(7,5)= F2(t0,t1,t2);
+    SRC(3,0)=SRC(4,1)=SRC(5,2)=SRC(6,3)=SRC(7,4)= F2(t1,t2,t3);
+    SRC(4,0)=SRC(5,1)=SRC(6,2)=SRC(7,3)= F2(t2,t3,t4);
+    SRC(5,0)=SRC(6,1)=SRC(7,2)= F2(t3,t4,t5);
+    SRC(6,0)=SRC(7,1)= F2(t4,t5,t6);
+    SRC(7,0)= F2(t5,t6,t7);
+
+}
+static void predict_8x8_vr_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_LOAD_TOP
+    PREDICT_8x8_LOAD_LEFT
+    PREDICT_8x8_LOAD_TOPLEFT
+    SRC(0,6)= F2(l5,l4,l3);
+    SRC(0,7)= F2(l6,l5,l4);
+    SRC(0,4)=SRC(1,6)= F2(l3,l2,l1);
+    SRC(0,5)=SRC(1,7)= F2(l4,l3,l2);
+    SRC(0,2)=SRC(1,4)=SRC(2,6)= F2(l1,l0,lt);
+    SRC(0,3)=SRC(1,5)=SRC(2,7)= F2(l2,l1,l0);
+    SRC(0,1)=SRC(1,3)=SRC(2,5)=SRC(3,7)= F2(l0,lt,t0);
+    SRC(0,0)=SRC(1,2)=SRC(2,4)=SRC(3,6)= F1(lt,t0);
+    SRC(1,1)=SRC(2,3)=SRC(3,5)=SRC(4,7)= F2(lt,t0,t1);
+    SRC(1,0)=SRC(2,2)=SRC(3,4)=SRC(4,6)= F1(t0,t1);
+    SRC(2,1)=SRC(3,3)=SRC(4,5)=SRC(5,7)= F2(t0,t1,t2);
+    SRC(2,0)=SRC(3,2)=SRC(4,4)=SRC(5,6)= F1(t1,t2);
+    SRC(3,1)=SRC(4,3)=SRC(5,5)=SRC(6,7)= F2(t1,t2,t3);
+    SRC(3,0)=SRC(4,2)=SRC(5,4)=SRC(6,6)= F1(t2,t3);
+    SRC(4,1)=SRC(5,3)=SRC(6,5)=SRC(7,7)= F2(t2,t3,t4);
+    SRC(4,0)=SRC(5,2)=SRC(6,4)=SRC(7,6)= F1(t3,t4);
+    SRC(5,1)=SRC(6,3)=SRC(7,5)= F2(t3,t4,t5);
+    SRC(5,0)=SRC(6,2)=SRC(7,4)= F1(t4,t5);
+    SRC(6,1)=SRC(7,3)= F2(t4,t5,t6);
+    SRC(6,0)=SRC(7,2)= F1(t5,t6);
+    SRC(7,1)= F2(t5,t6,t7);
+    SRC(7,0)= F1(t6,t7);
+}
+static inline uint32_t pack_pixel_1to2( uint32_t a, uint32_t b )
+{
+#if WORDS_BIGENDIAN
+   return b + (a<<8);
+#else
+   return a + (b<<8);
+#endif
+}
+
+static inline uint32_t pack_pixel_2to4( uint32_t a, uint32_t b )
+{
+#if WORDS_BIGENDIAN
+   return b + (a<<16);
+#else
+   return a + (b<<16);
+#endif
+}
+
+static void predict_8x8_hd_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_LOAD_TOP
+    PREDICT_8x8_LOAD_LEFT
+    PREDICT_8x8_LOAD_TOPLEFT
+    int p1 = pack_pixel_1to2(F1(l6,l7), F2(l5,l6,l7));
+    int p2 = pack_pixel_1to2(F1(l5,l6), F2(l4,l5,l6));
+    int p3 = pack_pixel_1to2(F1(l4,l5), F2(l3,l4,l5));
+    int p4 = pack_pixel_1to2(F1(l3,l4), F2(l2,l3,l4));
+    int p5 = pack_pixel_1to2(F1(l2,l3), F2(l1,l2,l3));
+    int p6 = pack_pixel_1to2(F1(l1,l2), F2(l0,l1,l2));
+    int p7 = pack_pixel_1to2(F1(l0,l1), F2(lt,l0,l1));
+    int p8 = pack_pixel_1to2(F1(lt,l0), F2(l0,lt,t0));
+    int p9 = pack_pixel_1to2(F2(t1,t0,lt), F2(t2,t1,t0));
+    int p10 = pack_pixel_1to2(F2(t3,t2,t1), F2(t4,t3,t2));
+    int p11 = pack_pixel_1to2(F2(t5,t4,t3), F2(t6,t5,t4));
+    SRC_X4(0,7)= pack_pixel_2to4(p1,p2);
+    SRC_X4(0,6)= pack_pixel_2to4(p2,p3);
+    SRC_X4(4,7)=SRC_X4(0,5)= pack_pixel_2to4(p3,p4);
+    SRC_X4(4,6)=SRC_X4(0,4)= pack_pixel_2to4(p4,p5);
+    SRC_X4(4,5)=SRC_X4(0,3)= pack_pixel_2to4(p5,p6);
+    SRC_X4(4,4)=SRC_X4(0,2)= pack_pixel_2to4(p6,p7);
+    SRC_X4(4,3)=SRC_X4(0,1)= pack_pixel_2to4(p7,p8);
+    SRC_X4(4,2)=SRC_X4(0,0)= pack_pixel_2to4(p8,p9);
+    SRC_X4(4,1)= pack_pixel_2to4(p9,p10);
+    SRC_X4(4,0)= pack_pixel_2to4(p10,p11);
+}
+static void predict_8x8_vl_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_LOAD_TOP
+    PREDICT_8x8_LOAD_TOPRIGHT
+    SRC(0,0)= F1(t0,t1);
+    SRC(0,1)= F2(t0,t1,t2);
+    SRC(0,2)=SRC(1,0)= F1(t1,t2);
+    SRC(0,3)=SRC(1,1)= F2(t1,t2,t3);
+    SRC(0,4)=SRC(1,2)=SRC(2,0)= F1(t2,t3);
+    SRC(0,5)=SRC(1,3)=SRC(2,1)= F2(t2,t3,t4);
+    SRC(0,6)=SRC(1,4)=SRC(2,2)=SRC(3,0)= F1(t3,t4);
+    SRC(0,7)=SRC(1,5)=SRC(2,3)=SRC(3,1)= F2(t3,t4,t5);
+    SRC(1,6)=SRC(2,4)=SRC(3,2)=SRC(4,0)= F1(t4,t5);
+    SRC(1,7)=SRC(2,5)=SRC(3,3)=SRC(4,1)= F2(t4,t5,t6);
+    SRC(2,6)=SRC(3,4)=SRC(4,2)=SRC(5,0)= F1(t5,t6);
+    SRC(2,7)=SRC(3,5)=SRC(4,3)=SRC(5,1)= F2(t5,t6,t7);
+    SRC(3,6)=SRC(4,4)=SRC(5,2)=SRC(6,0)= F1(t6,t7);
+    SRC(3,7)=SRC(4,5)=SRC(5,3)=SRC(6,1)= F2(t6,t7,t8);
+    SRC(4,6)=SRC(5,4)=SRC(6,2)=SRC(7,0)= F1(t7,t8);
+    SRC(4,7)=SRC(5,5)=SRC(6,3)=SRC(7,1)= F2(t7,t8,t9);
+    SRC(5,6)=SRC(6,4)=SRC(7,2)= F1(t8,t9);
+    SRC(5,7)=SRC(6,5)=SRC(7,3)= F2(t8,t9,t10);
+    SRC(6,6)=SRC(7,4)= F1(t9,t10);
+    SRC(6,7)=SRC(7,5)= F2(t9,t10,t11);
+    SRC(7,6)= F1(t10,t11);
+    SRC(7,7)= F2(t10,t11,t12);
+}
+static void predict_8x8_hu_c( uint8_t *src, uint8_t edge[36] )
+{
+    PREDICT_8x8_LOAD_LEFT
+    int p1 = pack_pixel_1to2(F1(l0,l1), F2(l0,l1,l2));
+    int p2 = pack_pixel_1to2(F1(l1,l2), F2(l1,l2,l3));
+    int p3 = pack_pixel_1to2(F1(l2,l3), F2(l2,l3,l4));
+    int p4 = pack_pixel_1to2(F1(l3,l4), F2(l3,l4,l5));
+    int p5 = pack_pixel_1to2(F1(l4,l5), F2(l4,l5,l6));
+    int p6 = pack_pixel_1to2(F1(l5,l6), F2(l5,l6,l7));
+    int p7 = pack_pixel_1to2(F1(l6,l7), F2(l6,l7,l7));
+    int p8 = pack_pixel_1to2(l7,l7);
+    SRC_X4(0,0)= pack_pixel_2to4(p1,p2);
+    SRC_X4(0,1)= pack_pixel_2to4(p2,p3);
+    SRC_X4(4,0)=SRC_X4(0,2)= pack_pixel_2to4(p3,p4);
+    SRC_X4(4,1)=SRC_X4(0,3)= pack_pixel_2to4(p4,p5);
+    SRC_X4(4,2)=SRC_X4(0,4)= pack_pixel_2to4(p5,p6);
+    SRC_X4(4,3)=SRC_X4(0,5)= pack_pixel_2to4(p6,p7);
+    SRC_X4(4,4)=SRC_X4(0,6)= pack_pixel_2to4(p7,p8);
+    SRC_X4(4,5)=SRC_X4(4,6)= SRC_X4(0,7) = SRC_X4(4,7) = pack_pixel_2to4(p8,p8);
+}
+
+void WelsInitIntraPredFuncs (SWelsFuncPtrList* pFuncList, const uint32_t kuiCpuFlag) 
+{
   pFuncList->pfGetLumaI16x16Pred[I16_PRED_V] =      WelsI16x16LumaPredV_c;
   pFuncList->pfGetLumaI16x16Pred[I16_PRED_H] =      WelsI16x16LumaPredH_c;
   pFuncList->pfGetLumaI16x16Pred[I16_PRED_DC] =     WelsI16x16LumaPredDc_c;
@@ -636,6 +941,25 @@ void WelsInitIntraPredFuncs (SWelsFuncPtrList* pFuncList, const uint32_t kuiCpuF
   pFuncList->pfGetLumaI4x4Pred[I4_PRED_VR] = WelsI4x4LumaPredVR_c;
   pFuncList->pfGetLumaI4x4Pred[I4_PRED_HU] = WelsI4x4LumaPredHU_c;
   pFuncList->pfGetLumaI4x4Pred[I4_PRED_HD] = WelsI4x4LumaPredHD_c;
+
+  //I8x8
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_V] = predict_8x8_v_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_H] = predict_8x8_h_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_DC] = predict_8x8_dc_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_DC_L] = predict_8x8_dc_left_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_DC_T] = predict_8x8_dc_top_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_DC_128] = predict_8x8_dc_128_c;
+
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_DDL] = predict_8x8_ddl_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_DDL_TOP] = predict_8x8_ddl_c;//WelsI8x8LumaPredDDLTop_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_DDR] = predict_8x8_ddr_c;
+
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_VL] = predict_8x8_vl_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_VL_TOP] = predict_8x8_vl_c;//WelsI4x4LumaPredVLTop_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_VR] = predict_8x8_vr_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_HU] = predict_8x8_hu_c;
+  pFuncList->pfGetLumaI8x8Pred[I4_PRED_HD] = predict_8x8_hd_c;
+  pFuncList->predict_8x8_filter = predict_8x8_filter_c;
 
   pFuncList->pfGetChromaPred[C_PRED_DC] = WelsIChromaPredDc_c;
   pFuncList->pfGetChromaPred[C_PRED_H] = WelsIChromaPredH_c;
@@ -692,6 +1016,16 @@ void WelsInitIntraPredFuncs (SWelsFuncPtrList* pFuncList, const uint32_t kuiCpuF
     pFuncList->pfGetChromaPred[C_PRED_P ]      = WelsIChromaPredPlane_AArch64_neon;
     pFuncList->pfGetChromaPred[C_PRED_DC]      = WelsIChromaPredDc_AArch64_neon;
     pFuncList->pfGetChromaPred[C_PRED_DC_T]      = WelsIChromaPredDcTop_AArch64_neon;
+
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_DDL] = wels_predict_8x8_ddl_neon;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_DDR] = wels_predict_8x8_ddr_neon;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_VL]  = wels_predict_8x8_vl_neon;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_VR]  = wels_predict_8x8_vr_neon;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_DC]  = wels_predict_8x8_dc_neon;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_H]   = wels_predict_8x8_h_neon;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_HD]  = wels_predict_8x8_hd_neon;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_HU]  = wels_predict_8x8_hu_neon;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_V]   = wels_predict_8x8_v_neon;
   }
 #endif//HAVE_NEON_AARCH64
 
@@ -718,6 +1052,35 @@ void WelsInitIntraPredFuncs (SWelsFuncPtrList* pFuncList, const uint32_t kuiCpuF
     pFuncList->pfGetChromaPred[C_PRED_DC]   = WelsIChromaPredDc_sse2;
     pFuncList->pfGetChromaPred[C_PRED_V]    = WelsIChromaPredV_sse2;
     pFuncList->pfGetChromaPred[C_PRED_P]    = WelsIChromaPredPlane_sse2;
+#if defined(ARCH_X64)
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_DDL]  = wels_predict_8x8_ddl_sse2;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_VL]   = wels_predict_8x8_vl_sse2;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_VR]   = wels_predict_8x8_vr_sse2;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_DDR]  = wels_predict_8x8_ddr_sse2;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_HD]   = wels_predict_8x8_hd_sse2;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_HU]   = wels_predict_8x8_hu_sse2;
+    printf("=====CPU Pred SSE2 ======\n");
+#endif
+  }
+  if (kuiCpuFlag & WELS_CPU_SSSE3) {
+#if defined(ARCH_X64)
+#if !(defined(_WIN32) || defined(_WIN64))//windowsƽ̨����� 
+    pFuncList->predict_8x8_filter = wels_predict_8x8_filter_ssse3;
+    printf("=====CPU Filter8x8 SSSE3 ======\n");
+#endif
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_HU]   = wels_predict_8x8_hu_ssse3;
+    printf("=====CPU Pred  SSSE3 ======\n");
+#endif
+  }
+  if (kuiCpuFlag & WELS_CPU_AVX) {
+#if defined(ARCH_X64)
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_DDL]  = wels_predict_8x8_ddl_avx;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_DDR]  = wels_predict_8x8_ddr_avx;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_VL]   = wels_predict_8x8_vl_avx;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_VR]   = wels_predict_8x8_vr_avx;
+    pFuncList->pfGetLumaI8x8Pred[I4_PRED_HD]    = wels_predict_8x8_hd_avx;
+    printf("=====CPU AVX ======\n");
+#endif
   }
 #endif
 

@@ -33,6 +33,12 @@ COMMON_ASM_SRCS=\
 	$(COMMON_SRCDIR)/x86/mc_luma.asm\
 	$(COMMON_SRCDIR)/x86/satd_sad.asm\
 	$(COMMON_SRCDIR)/x86/vaa.asm\
+	$(COMMON_SRCDIR)/x86/const-a.asm\
+	$(COMMON_SRCDIR)/x86/intra_pred_x264.asm\
+	$(COMMON_SRCDIR)/x86/quant_x264.asm\
+	$(COMMON_SRCDIR)/x86/dct64_x264.asm\
+	$(COMMON_SRCDIR)/x86/dct_x264.asm\
+
 
 COMMON_OBJSASM += $(COMMON_ASM_SRCS:.asm=.$(OBJ))
 ifeq ($(ASM_ARCH), x86)

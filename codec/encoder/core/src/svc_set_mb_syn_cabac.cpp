@@ -45,9 +45,9 @@ using namespace WelsEnc;
 
 namespace {
 
-static const uint16_t uiSignificantCoeffFlagOffset[5] = {0, 15, 29, 44, 47};
-static const uint16_t uiLastCoeffFlagOffset[5] = {0, 15, 29, 44, 47};
-static const uint16_t uiCoeffAbsLevelMinus1Offset[5] = {0, 10, 20, 30, 39};
+static const uint16_t uiSignificantCoeffFlagOffset[6] = {0, 15, 29, 44, 47,402-105};
+static const uint16_t uiLastCoeffFlagOffset[6] = {0, 15, 29, 44, 47,417-166};
+static const uint16_t uiCoeffAbsLevelMinus1Offset[6] = {0, 10, 20, 30, 39,426-227};
 static const uint16_t uiCodecBlockFlagOffset[5] = {0, 4, 8, 12, 16};
 
 
@@ -59,12 +59,12 @@ static void WelsCabacMbType (SCabacCtx* pCabacCtx, SMB* pCurMb, SMbCache* pMbCac
     SMB* pLeftMb = pCurMb - 1 ;
     SMB* pTopMb = pCurMb - iMbWidth;
     int32_t iCtx = 3;
-    if ((uiNeighborAvail & LEFT_MB_POS) && !IS_INTRA4x4 (pLeftMb->uiMbType))
+    if ((uiNeighborAvail & LEFT_MB_POS) && !IS_INTRANxN (pLeftMb->uiMbType))
       iCtx++;
-    if ((uiNeighborAvail & TOP_MB_POS) && !IS_INTRA4x4 (pTopMb->uiMbType))  //TOP MB
+    if ((uiNeighborAvail & TOP_MB_POS) && !IS_INTRANxN (pTopMb->uiMbType))  //TOP MB
       iCtx++;
 
-    if (pCurMb->uiMbType == MB_TYPE_INTRA4x4) {
+    if (pCurMb->uiMbType == MB_TYPE_INTRA4x4 || pCurMb->uiMbType == MB_TYPE_INTRA8x8) {
       WelsCabacEncodeDecision (pCabacCtx, iCtx, 0);
     } else {
       int32_t iCbpChroma = pCurMb->uiCbp >> 4;
@@ -103,7 +103,7 @@ static void WelsCabacMbType (SCabacCtx* pCabacCtx, SMB* pCurMb, SMbCache* pMbCac
       WelsCabacEncodeDecision (pCabacCtx, 14, 0);
       WelsCabacEncodeDecision (pCabacCtx, 15, 0);
       WelsCabacEncodeDecision (pCabacCtx, 16, 1);
-    } else if (pCurMb->uiMbType == MB_TYPE_INTRA4x4) {
+    } else if (pCurMb->uiMbType == MB_TYPE_INTRA4x4 || pCurMb->uiMbType == MB_TYPE_INTRA8x8) {
       WelsCabacEncodeDecision (pCabacCtx, 14, 1);
       WelsCabacEncodeDecision (pCabacCtx, 17, 0);
     } else {
@@ -133,6 +133,24 @@ static void WelsCabacMbType (SCabacCtx* pCabacCtx, SMB* pCurMb, SMbCache* pMbCac
     }
   }
 
+}
+
+void WelsCabacMbIntra8x8PredMode (SCabacCtx* pCabacCtx, SMbCache* pMbCache,int i_mb_xy) {
+
+  for (int32_t iMode = 0; iMode < 16; iMode+=4) {
+
+    bool bPredFlag = pMbCache->pPrevIntra4x4PredModeFlag[iMode];
+    int8_t iRemMode  = pMbCache->pRemIntra4x4PredModeFlag[iMode];
+    if (bPredFlag)
+      WelsCabacEncodeDecision (pCabacCtx, 68, 1);
+    else {
+      WelsCabacEncodeDecision (pCabacCtx, 68, 0);
+
+      WelsCabacEncodeDecision (pCabacCtx, 69, iRemMode & 0x01);
+      WelsCabacEncodeDecision (pCabacCtx, 69, (iRemMode >> 1) & 0x01);
+      WelsCabacEncodeDecision (pCabacCtx, 69, (iRemMode >> 2));
+    }
+  }
 }
 void WelsCabacMbIntra4x4PredMode (SCabacCtx* pCabacCtx, SMbCache* pMbCache) {
 
@@ -453,6 +471,108 @@ int16_t WelsGetMbCtxCabac (SMbCache* pMbCache, SMB* pCurMb, uint32_t iMbWidth, E
   return 85 + uiCodecBlockFlagOffset[eCtxBlockCat] + iCtxInc;
 }
 
+static const uint8_t significant_coeff_flag_offset_8x8[2][64] =
+{{
+    0, 1, 2, 3, 4, 5, 5, 4, 4, 3, 3, 4, 4, 4, 5, 5,
+    4, 4, 4, 4, 3, 3, 6, 7, 7, 7, 8, 9,10, 9, 8, 7,
+    7, 6,11,12,13,11, 6, 7, 8, 9,14,10, 9, 8, 6,11,
+   12,13,11, 6, 9,14,10, 9,11,12,13,11,14,10,12
+},{
+    0, 1, 1, 2, 2, 3, 3, 4, 5, 6, 7, 7, 7, 8, 4, 5,
+    6, 9,10,10, 8,11,12,11, 9, 9,10,10, 8,11,12,11,
+    9, 9,10,10, 8,11,12,11, 9, 9,10,10, 8,13,13, 9,
+    9,10,10, 8,13,13, 9, 9,10,10,14,14,14,14,14
+}};
+static const uint8_t last_coeff_flag_offset_8x8[63] =
+{
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4,
+    5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8
+};
+
+
+static int coeff_last64( int16_t *l )
+{
+    int i_last = 64-1;
+    while( i_last >= 0 && l[i_last] == 0 )
+        i_last--;
+    return i_last;
+}
+
+void  WelsWriteBlockResidualCabac8x8 (SMbCache* pMbCache, SMB* pCurMb, uint32_t iMbWidth, SCabacCtx* pCabacCtx,
+                                   ECtxBlockCat eCtxBlockCat, int16_t* pBlock, int16_t iEndIdx) {
+  int32_t iCtx = 0;//WelsGetMbCtxCabac (pMbCache, pCurMb, iMbWidth, eCtxBlockCat, iIdx);
+  //if (iNonZeroCount) 
+  {
+    int16_t iLevel[64];
+    const int32_t iCtxSig = 105 + uiSignificantCoeffFlagOffset[eCtxBlockCat];
+    const int32_t iCtxLast = 166 + uiLastCoeffFlagOffset[eCtxBlockCat];
+    const int32_t iCtxLevel = 227 + uiCoeffAbsLevelMinus1Offset[eCtxBlockCat];
+    int32_t iNonZeroIdx = -1;
+    int32_t i = 0;
+    int last = coeff_last64(pBlock);
+    int sig_off = 0, last_off = 0; 
+
+    while (1) {
+      sig_off = significant_coeff_flag_offset_8x8[0][i];
+      last_off = last_coeff_flag_offset_8x8[i];   
+      if (pBlock[i]) {
+        iLevel[++iNonZeroIdx] = pBlock[i];
+
+        WelsCabacEncodeDecision (pCabacCtx, iCtxSig + sig_off, 1);
+        if (i == last){
+          WelsCabacEncodeDecision (pCabacCtx, iCtxLast + last_off, 1);
+          break;
+        }
+        else {
+          WelsCabacEncodeDecision (pCabacCtx, iCtxLast + last_off, 0);
+        }
+      } else
+        WelsCabacEncodeDecision (pCabacCtx, iCtxSig + sig_off, 0);
+      //i++;
+      if (++i == iEndIdx) {
+        iLevel[++iNonZeroIdx] = pBlock[i];
+        //iNonZeroIdx++;
+        break;
+      }
+    }
+
+    int32_t iNumAbsLevelGt1 = 0;
+    int32_t iCtx1 = iCtxLevel + 1;
+
+    do {
+      int32_t iPrefix = 0;
+      //iNonZeroIdx--;
+      iPrefix = WELS_ABS (iLevel[iNonZeroIdx]) - 1;
+      if (iPrefix) {
+        iPrefix = WELS_MIN (iPrefix, 14);
+        iCtx = WELS_MIN (iCtxLevel + 4, iCtx1);
+        WelsCabacEncodeDecision (pCabacCtx, iCtx, 1);
+        iNumAbsLevelGt1++;
+        iCtx = iCtxLevel + 4 + WELS_MIN (5 - (eCtxBlockCat == CHROMA_DC), iNumAbsLevelGt1);
+        for (i = 1; i < iPrefix; i++)
+          WelsCabacEncodeDecision (pCabacCtx, iCtx, 1);
+        if (WELS_ABS (iLevel[iNonZeroIdx]) < 15)
+          WelsCabacEncodeDecision (pCabacCtx, iCtx, 0);
+        else
+          WelsCabacEncodeUeBypass (pCabacCtx, 0, WELS_ABS (iLevel[iNonZeroIdx]) - 15);
+        iCtx1 = iCtxLevel;
+      } else {
+        iCtx = WELS_MIN (iCtxLevel + 4, iCtx1);
+        WelsCabacEncodeDecision (pCabacCtx, iCtx, 0);
+        iCtx1 += iNumAbsLevelGt1 == 0;
+      }
+      WelsCabacEncodeBypassOne (pCabacCtx, iLevel[iNonZeroIdx] < 0);
+    } while (--iNonZeroIdx >= 0);
+
+  } 
+  // else {
+  //   //WelsCabacEncodeDecision (pCabacCtx, iCtx, 0);
+  // }
+
+
+}
 void  WelsWriteBlockResidualCabac (SMbCache* pMbCache, SMB* pCurMb, uint32_t iMbWidth, SCabacCtx* pCabacCtx,
                                    ECtxBlockCat eCtxBlockCat, int16_t  iIdx, int16_t iNonZeroCount, int16_t* pBlock, int16_t iEndIdx) {
   int32_t iCtx = WelsGetMbCtxCabac (pMbCache, pCurMb, iMbWidth, eCtxBlockCat, iIdx);
@@ -542,6 +662,26 @@ int32_t WelsWriteMbResidualCabac (SWelsFuncPtrList* pFuncList, SSlice* pSlice, S
   pCurMb->iCbpDc = 0;
   pCurMb->iLumaDQp = 0;
 
+  int bP8x8 = 0;
+  if(MB_TYPE_8x8==uiMbType)
+  {
+    size_t i = 0;
+    for (i = 0; i < 4; i++)
+    {
+      if(pCurMb->uiSubMbType[i]!=SUB_MB_TYPE_8x8)
+      {
+         break;
+      }
+    }
+    
+    bP8x8 = (i==4) ? 1:0;
+  }
+
+  if (pCurMb->uiCbp & 15 && pSliceHeadExt->sSliceHeader.pPps->transform_8x8_mode_flag && (MB_TYPE_16x16==uiMbType||MB_TYPE_8x16==uiMbType||MB_TYPE_16x8==uiMbType||bP8x8))
+  {
+    int ctx = 399 + pCurMb->i_neighbour_transform_size;
+    WelsCabacEncodeDecision (pCabacCtx, ctx, uiMbType == MB_TYPE_INTRA8x8);
+  }
   if ((pCurMb->uiCbp > 0) || (uiMbType == MB_TYPE_INTRA16x16)) {
     int32_t iCbpChroma = pCurMb->uiCbp >> 4;
     int32_t iCbpLuma   = pCurMb->uiCbp & 15;
@@ -566,7 +706,19 @@ int32_t WelsWriteMbResidualCabac (SWelsFuncPtrList* pFuncList, SSlice* pSlice, S
                                        pNonZeroCoeffCount[iIdx], pMbCache->pDct->iLumaBlock[i], 14);
         }
       }
-    } else {
+    }
+    else if (uiMbType == MB_TYPE_INTRA8x8)
+    {
+      int32_t a[4] = {0,4,8,12};
+      for (i = 0; i < 4; i++) {
+        if (iCbpLuma & (1 << (i))) {
+          int32_t iIdx = g_kuiCache48CountScan4Idx[a[i]];
+          WelsWriteBlockResidualCabac8x8 (pMbCache, pCurMb, iMbWidth, pCabacCtx,LUMA_8x8, pMbCache->pDct->iLuma8x8Block[i*4], 63);
+        }
+
+      }
+    }
+    else {
       //Luma AC
       for (i = 0; i < 16; i++) {
         if (iCbpLuma & (1 << (i >> 2))) {
@@ -662,6 +814,18 @@ int32_t WelsSpatialWriteMbSynCabac (sWelsEncCtx* pEncCtx, SSlice* pSlice, SMB* p
     WelsCabacMbType (pCabacCtx, pCurMb, pMbCache, iMbWidth, pEncCtx->eSliceType);
 
     if (IS_INTRA (uiMbType)) {
+      if (uiMbType != MB_TYPE_INTRA16x16 /*pSps->bDirect8x8InferenceFlag*/)
+      {
+        if (pSliceHeadExt->sSliceHeader.pPps->transform_8x8_mode_flag)
+        {
+          int ctx = 399 + pCurMb->i_neighbour_transform_size;
+          WelsCabacEncodeDecision (pCabacCtx, ctx, uiMbType == MB_TYPE_INTRA8x8);
+        }
+
+      }
+      if (uiMbType == MB_TYPE_INTRA8x8) {
+        WelsCabacMbIntra8x8PredMode (pCabacCtx, pMbCache,pCurMb->iMbXY);
+      }
       if (uiMbType == MB_TYPE_INTRA4x4) {
         WelsCabacMbIntra4x4PredMode (pCabacCtx, pMbCache);
       }
