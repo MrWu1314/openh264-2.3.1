@@ -57,6 +57,7 @@ int32_t WelsHadamardQuant2x2_c (int16_t* pRes, const int16_t kiFF, int16_t iMF, 
 int32_t WelsHadamardQuant2x2Skip_c (int16_t* pRes, int16_t iFF,  int16_t iMF);
 
 void WelsQuant4x4_c (int16_t* pDct, const int16_t* pFF, const int16_t* pMF);
+int WelsQuant8x8_c (int16_t* pDct, const uint16_t* pFF, const uint16_t* pMF);
 void WelsQuant4x4Dc_c (int16_t* pDct, int16_t iFF,  int16_t iMF);
 void WelsQuantFour4x4_c (int16_t* pDct, const int16_t* pFF, const int16_t* pQpTable);
 void WelsQuantFour4x4Max_c (int16_t* pDct, const int16_t* pF, const int16_t* pQpTable, int16_t* pMax);
@@ -95,6 +96,17 @@ void WelsDctFourT4_sse2 (int16_t* pDct, uint8_t* pPixel1, int32_t iStride1, uint
 void WelsDctT4_avx2 (int16_t* pDct,  uint8_t* pPixel1, int32_t iStride1, uint8_t* pPixel2, int32_t iStride2);
 void WelsDctFourT4_avx2 (int16_t* pDct, uint8_t* pPixel1, int32_t iStride1, uint8_t* pPixel2, int32_t iStride2);
 
+int wels_quant_8x8_sse2( int16_t dct[64], uint16_t mf[64], uint16_t bias[64] );
+int wels_quant_8x8_ssse3( int16_t dct[64], uint16_t mf[64], uint16_t bias[64] );
+int wels_quant_8x8_sse4( int16_t dct[64], uint16_t mf[64], uint16_t bias[64] );
+int wels_quant_8x8_avx2( int16_t dct[64], uint16_t mf[64], uint16_t bias[64] );
+
+void wels_zigzag_scan_8x8_frame_sse2( int16_t level[64], int16_t dct[64] );
+void wels_zigzag_scan_8x8_frame_ssse3( int16_t level[64], int16_t dct[64] );
+
+void wels_sub8x8_dct8_sse2( int16_t dct   [64], uint8_t *pix1, uint8_t *pix2 );
+void wels_sub8x8_dct8_ssse3( int16_t dct   [64], uint8_t *pix1, uint8_t *pix2 );
+void wels_sub8x8_dct8_avx( int16_t dct   [64], uint8_t *pix1, uint8_t *pix2 );
 /****************************************************************************
  * HDM and Quant functions
  ****************************************************************************/
@@ -146,6 +158,9 @@ void WelsQuant4x4_AArch64_neon (int16_t* pDct, const int16_t* pFF, const int16_t
 void WelsQuant4x4Dc_AArch64_neon (int16_t* pDct, int16_t iFF, int16_t iMF);
 void WelsQuantFour4x4_AArch64_neon (int16_t* pDct, const int16_t* pFF, const int16_t* pMF);
 void WelsQuantFour4x4Max_AArch64_neon (int16_t* pDct, const int16_t* pFF, const int16_t* pMF, int16_t* pMax);
+void wels_sub8x8_dct8_neon( int16_t dct   [64], uint8_t *pix1, uint8_t *pix2 );
+void wels_zigzag_scan_8x8_frame_neon( int16_t level[64], int16_t dct[64] );
+int wels_quant_8x8_neon( int16_t dct[64], uint16_t mf[64], uint16_t bias[64] );
 #endif
 
 #ifdef HAVE_MMI
@@ -195,5 +210,12 @@ void WelsDctFourT4_lasx (int16_t* pDct, uint8_t* pPixel1, int32_t iStride1, uint
 ALIGNED_DECLARE (extern const int16_t, g_kiQuantInterFF[58][8], 16);
 #define g_iQuantIntraFF (g_kiQuantInterFF +6 )
 ALIGNED_DECLARE (extern const int16_t, g_kiQuantMF[52][8], 16);
+ALIGNED_DECLARE (extern const int16_t, g_kiQuant8MF[2][52][64], 16);
+ALIGNED_DECLARE (extern const int16_t, g_kiQuant8Bias[2][52][64], 16);
+ALIGNED_DECLARE (extern const int32_t, g_kiDeQuant8MF[2][6][64], 16);
+
+ALIGNED_DECLARE (extern const int16_t, g_kiQuant4MF[2][52][16], 16);
+ALIGNED_DECLARE (extern const int16_t, g_kiQuant4Bias[2][52][16], 16);
+ALIGNED_DECLARE (extern const int32_t, g_kiDeQuant4MF[2][6][16], 16);
 }
 #endif//ENCODE_MB_AUX_H

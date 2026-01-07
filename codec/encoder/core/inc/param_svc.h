@@ -131,6 +131,7 @@ typedef struct TagWelsSvcCodingParam: SEncParamExt {
 
   static void FillDefault (SEncParamExt& param) {
     memset (&param, 0, sizeof (param));
+    param.bIntra8x8             = -1;
     param.uiIntraPeriod         = 0;                    // intra period (multiple of GOP size as desired)
     param.iNumRefFrame          = AUTO_REF_PIC_COUNT;// number of reference frame used
 
@@ -400,7 +401,18 @@ typedef struct TagWelsSvcCodingParam: SEncParamExt {
       pSpatialLayer->uiProfileIdc      = (pCodingParam.sSpatialLayers[iIdxSpatial].uiProfileIdc == PRO_UNKNOWN) ? uiProfileIdc :
                                       pCodingParam.sSpatialLayers[iIdxSpatial].uiProfileIdc;
       pSpatialLayer->uiLevelIdc        = pCodingParam.sSpatialLayers[iIdxSpatial].uiLevelIdc;
-
+      if(iEntropyCodingModeFlag)
+      {
+        pSpatialLayer->bIntra8x8 = (pCodingParam.bIntra8x8 == 0)?0:1;
+        if (pSpatialLayer->uiLevelIdc > 0 && pSpatialLayer->uiLevelIdc < 30)
+        {
+          pSpatialLayer->bIntra8x8 = 0;
+        }
+      }
+      else
+      {
+        pSpatialLayer->bIntra8x8 = 0;
+      }
       float fLayerFrameRate     = WELS_CLIP3 (pCodingParam.sSpatialLayers[iIdxSpatial].fFrameRate,
                                           MIN_FRAME_RATE, fParamMaxFrameRate);
       pDlp->fInputFrameRate     = fParamMaxFrameRate;

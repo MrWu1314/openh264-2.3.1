@@ -72,7 +72,7 @@ bool            bGapsInFrameNumValueAllowedFlag;
 
 // bool            bFrameMbsOnlyFlag;
 // bool            bMbaffFlag;     // MB Adapative Frame Field
-// bool            bDirect8x8InferenceFlag;
+bool            bDirect8x8InferenceFlag;
 bool            bFrameCroppingFlag;
 
 bool            bVuiParamPresentFlag;
@@ -103,7 +103,7 @@ bool            bAspectRatioPresent;
 ESampleAspectRatio  eAspectRatio;
 uint16_t            sAspectRatioExtWidth;
 uint16_t            sAspectRatioExtHeight;
-
+int      bIntra8x8;
 } SWelsSPS, *PWelsSPS;
 
 
@@ -169,6 +169,7 @@ uint8_t         uiChromaQpIndexOffset;
 bool    bEntropyCodingModeFlag;
 bool            bDeblockingFilterControlPresentFlag;
 
+bool    transform_8x8_mode_flag;
 // bool            bConstainedIntraPredFlag;
 // bool            bRedundantPicCntPresentFlag;
 // bool            bWeightedPredFlag;

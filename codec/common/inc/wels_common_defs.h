@@ -71,6 +71,7 @@ extern const uint8_t g_kuiDequantScaling4x4Default[2][16];
 extern const uint8_t g_kuiDequantScaling8x8Default[2][64];
 extern const ALIGNED_DECLARE (uint16_t, g_kuiDequantCoeff[52][8], 16);
 extern const ALIGNED_DECLARE (uint16_t, g_kuiDequantCoeff8x8[52][64], 16);
+extern ALIGNED_DECLARE (int32_t, g_kuiDequantCoeff8x8_32[6][64], 16);
 extern const uint8_t g_kuiChromaQpTable[52];
 
 extern const uint8_t g_kuiCabacRangeLps[64][4];

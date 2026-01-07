@@ -44,6 +44,7 @@
 #include "encoder.h"
 #include "svc_encode_mb.h"
 #include "svc_encode_slice.h"
+#include "wels_common_basis.h"
 namespace WelsEnc {
 static const ALIGNED_DECLARE (int8_t, g_kiIntra16AvaliMode[8][5], 16) = {
   { I16_PRED_DC_128, I16_PRED_INVALID, I16_PRED_INVALID, I16_PRED_INVALID, 1 },
@@ -239,6 +240,46 @@ static const ALIGNED_DECLARE (int8_t, g_kiNeighborIntraToI4x4[16][16], 16) = {
   { 15, 15, 15, 7,  15, 15, 15, 7,  15, 15, 15, 7,  15, 7,  15, 7},
 };
 
+enum intra8x8_pred_e
+{
+    I_PRED_4x4_V  = 0,
+    I_PRED_4x4_H  = 1,
+    I_PRED_4x4_DC = 2,
+    I_PRED_4x4_DDL= 3,
+    I_PRED_4x4_DDR= 4,
+    I_PRED_4x4_VR = 5,
+    I_PRED_4x4_HD = 6,
+    I_PRED_4x4_VL = 7,
+    I_PRED_4x4_HU = 8,
+
+    I_PRED_4x4_DC_LEFT = 9,
+    I_PRED_4x4_DC_TOP  = 10,
+    I_PRED_4x4_DC_128  = 11,
+};
+
+static const ALIGNED_DECLARE (uint8_t, g_kiIntra8x8AvailCount[2][5], 16) = {
+
+  {1, 3, 4, 6, 9},
+  {1, 3, 0, 2, 3}
+};
+
+static const int8_t i8x8_mode_available[2][5][10] =
+{
+    {
+        {I_PRED_4x4_DC_128, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+        {I_PRED_4x4_DC_LEFT, I_PRED_4x4_H, I_PRED_4x4_HU, -1, -1, -1, -1, -1, -1, -1},
+        {I_PRED_4x4_DC_TOP, I_PRED_4x4_V, I_PRED_4x4_DDL, I_PRED_4x4_VL, -1, -1, -1, -1, -1, -1},
+        {I_PRED_4x4_DC, I_PRED_4x4_H, I_PRED_4x4_V, I_PRED_4x4_DDL, I_PRED_4x4_VL, I_PRED_4x4_HU, -1, -1, -1, -1},
+        {I_PRED_4x4_DC, I_PRED_4x4_H, I_PRED_4x4_V, I_PRED_4x4_DDL, I_PRED_4x4_DDR, I_PRED_4x4_VR, I_PRED_4x4_HD, I_PRED_4x4_VL, I_PRED_4x4_HU, -1},
+    },
+    {
+        {I_PRED_4x4_DC_128, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+        {I_PRED_4x4_DC_LEFT, I_PRED_4x4_H, I_PRED_4x4_HU, -1, -1, -1, -1, -1, -1, -1},
+        {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1},
+        {I_PRED_4x4_H, I_PRED_4x4_HU, -1, -1, -1, -1, -1, -1, -1, -1},
+        {I_PRED_4x4_H, I_PRED_4x4_HD, I_PRED_4x4_HU, -1, -1, -1, -1, -1, -1, -1},
+    }
+};
 ALIGNED_DECLARE (const int8_t, g_kiMapModeI4x4[14], 16) = {
   0, 1, 2, 3, 4, 5, 6, 7, 8, 2, 2, 2, 3, 7
 };
@@ -308,7 +349,8 @@ void WelsMdIntraInit (sWelsEncCtx* pEncCtx, SMB* pCurMb, SMbCache* pMbCache, con
 
   //step 2. initial pWelsMd
   pCurMb->uiCbp = 0;
-
+  pCurMb->b_transform_8x8 = 0;
+  pCurMb->i_neighbour_transform_size = 0;
   //step 4: locating scaled_tcoeff
 
   //step 1. load neighbor cache
@@ -415,6 +457,315 @@ int32_t WelsMdI16x16 (SWelsFuncPtrList* pFunc, SDqLayer* pCurDqLayer, SMbCache* 
   pMbCache->uiLumaI16x16Mode  = iBestMode;
   return iBestCost;
 }
+static inline const int8_t *predict_8x8_mode_available( int force_intra, int i_neighbour, int i ,int &availCount)
+{
+    int avoid_topright = force_intra && (i&1);
+    int idx = i_neighbour & (TOP_MB_POS|LEFT_MB_POS|TOPLEFT_MB_POS);
+    idx = (idx == (TOP_MB_POS|LEFT_MB_POS|TOPLEFT_MB_POS)) ? 4 : idx & (TOP_MB_POS|LEFT_MB_POS);
+    availCount = g_kiIntra8x8AvailCount[avoid_topright][idx];
+    return i8x8_mode_available[avoid_topright][idx];
+}
+
+#if 1
+int32_t WelsMdI8x8 (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SMB* pCurMb, SMbCache* pMbCache) {
+  SWelsFuncPtrList* pFunc       = pEncCtx->pFuncList;
+  SDqLayer* pCurDqLayer         = pEncCtx->pCurDqLayer;
+  int32_t iLambda               = pWelsMd->iLambda;
+  int32_t iBestCostLuma         = pWelsMd->iCostLuma;
+  uint8_t* pEncMb               = pMbCache->SPicData.pEncMb[0];
+  uint8_t* pDecMb               = pMbCache->SPicData.pCsMb[0];
+  const int32_t kiLineSizeEnc   = pCurDqLayer->iEncStride[0];
+  const int32_t kiLineSizeDec   = pCurDqLayer->iCsStride[0];
+  SWelsFuncPtrList* pFuncList   = pEncCtx->pFuncList;
+  uint8_t* pCurEnc, *pCurDec, *pDst;
+
+  int32_t iPredMode, iCurMode, iBestMode, iFinalMode;
+  int32_t iCurCost, iBestCost;
+  int32_t iAvailCount;
+  const int8_t* kpAvailMode;
+  int32_t i, j, iCoordinateX, iCoordinateY, iIdxStrideEnc, iIdxStrideDec;
+  int32_t lambda[2] = {iLambda << 2, iLambda};
+  bool* pPrevIntra4x4PredModeFlag       = pMbCache->prevIntra8Size4x4PredModeFlag;
+  int8_t* pRemIntra4x4PredModeFlag      = pMbCache->remIntra8Size4x4PredModeFlag;
+  const uint8_t* kpIntra4x4AvailCount   = &g_kiIntra4AvailCount[0];
+  const uint8_t* kpCache48CountScan4    = &g_kuiCache48CountScan4Idx[0];
+  const int8_t* kpNeighborIntraToI4x4   = g_kiNeighborIntraToI4x4[pMbCache->uiNeighborIntra];
+  const int8_t* kpCoordinateIdxX        = &g_kiCoordinateIdx4x4X[0];
+  const int8_t* kpCoordinateIdxY        = &g_kiCoordinateIdx4x4Y[0];
+  int32_t iBestPredBufferNum            = 0;
+  int32_t iCosti8x8                     = lambda[0];
+  
+
+  ALIGNED_DECLARE( uint8_t, edge[36],32) ={0};
+#if defined(X86_ASM)
+  WelsPrefetchZero_mmx (g_kiMapModeI4x4);
+  WelsPrefetchZero_mmx ((int8_t*)&pFunc->pfGetLumaI8x8Pred);
+#endif//X86_ASM
+  unsigned int neighbour8[4] = {0,0,0,0};  
+  //LEFT_MB_POS
+  neighbour8[0] = (pCurMb->uiNeighborAvail & (TOP_MB_POS|LEFT_MB_POS|TOPLEFT_MB_POS))
+                   |((pCurMb->uiNeighborAvail & TOP_MB_POS) ? TOPRIGHT_MB_POS : 0);
+  neighbour8[1] = LEFT_MB_POS | (pCurMb->uiNeighborAvail & (TOPRIGHT_MB_POS))
+                  |((pCurMb->uiNeighborAvail & TOP_MB_POS) ? (TOP_MB_POS|TOPLEFT_MB_POS) : 0);
+  neighbour8[2] = TOP_MB_POS | TOPRIGHT_MB_POS
+                  |((pCurMb->uiNeighborAvail & LEFT_MB_POS) ? (LEFT_MB_POS|TOPLEFT_MB_POS) : 0);
+  neighbour8[3] = LEFT_MB_POS|TOP_MB_POS|TOPLEFT_MB_POS;
+  int a[4]={0,2,8,10};
+
+
+
+  for (i = 0; i < 4; i++) {
+    //step 1: locating current 4x4 block position in pEnc and pDecMb
+    iCoordinateX = kpCoordinateIdxX[i]*2;
+    iCoordinateY = kpCoordinateIdxY[i]*2;
+
+    iIdxStrideEnc = (iCoordinateY * kiLineSizeEnc) + iCoordinateX;
+    pCurEnc = pEncMb + iIdxStrideEnc;
+    iIdxStrideDec = (iCoordinateY * kiLineSizeDec) + iCoordinateX;
+    pCurDec = pDecMb + iIdxStrideDec;
+
+    //step 2: get predicted mode from neighbor
+    iPredMode = PredIntra4x4Mode (pMbCache->iIntraPredMode, kpCache48CountScan4[4*i]);
+    kpAvailMode  = predict_8x8_mode_available(0,neighbour8[i],i,iAvailCount);
+
+    //step 4: gain the best pred mode
+    iBestCost = INT_MAX;
+    iBestMode = kpAvailMode[0];
+
+    pFunc->predict_8x8_filter(pCurDec,edge,neighbour8[i],15,kiLineSizeDec);
+  
+    for (j = 0; j < iAvailCount; ++ j) {
+      iCurMode = kpAvailMode[j];
+
+      pDst = &pMbCache->pMemPredBlkI8x8[i][ (1 - iBestPredBufferNum) << 8]; //32
+
+      pFunc->pfGetLumaI8x8Pred[iCurMode] (pDst, edge);
+      iCurCost = pFunc->sSampleDealingFuncs.pfSampleSatd[BLOCK_8x8] (pDst, 32, pCurEnc, kiLineSizeEnc);
+      //iCurCost = x264_pixel_sa8d_8x8(pDst, 8, pCurEnc, kiLineSizeEnc);
+      //iCurCost = x264_pixel_satd_8x8(pDst, 8, pCurEnc, kiLineSizeEnc);
+      if(iPredMode == g_kiMapModeI4x4[iCurMode])
+      {
+        iCurCost -= lambda[0]-lambda[1];
+        if (iCurCost < 0) 
+        {
+          iBestMode = iCurMode;
+          iBestCost = iCurCost;
+          iBestPredBufferNum = 1 - iBestPredBufferNum;
+          break;
+        }
+      }
+      if (iCurCost < iBestCost) {
+        iBestMode = iCurMode;
+        iBestCost = iCurCost;
+        iBestPredBufferNum = 1 - iBestPredBufferNum;
+        
+      }
+    }
+    
+    pMbCache->pBestPredBlkI8x8[i] = &pMbCache->pMemPredBlkI8x8[i][iBestPredBufferNum << 8];
+    iCosti8x8 += iBestCost + lambda[0]-lambda[1];
+    if (iCosti8x8 >= iBestCostLuma) {
+      break;
+    }
+
+    //step 5: update pred mode and sample avail cache
+    iFinalMode = g_kiMapModeI4x4[iBestMode];
+    if (iPredMode == iFinalMode) {
+      pPrevIntra4x4PredModeFlag[i*4] = true;
+      pPrevIntra4x4PredModeFlag[i*4+1] = true;
+      pPrevIntra4x4PredModeFlag[i*4+2] = true;
+      pPrevIntra4x4PredModeFlag[i*4+3] = true;
+      pRemIntra4x4PredModeFlag[i*4]  = iFinalMode;
+      pRemIntra4x4PredModeFlag[i*4+1]  = iFinalMode;
+      pRemIntra4x4PredModeFlag[i*4+2]  = iFinalMode;
+      pRemIntra4x4PredModeFlag[i*4+3]  = iFinalMode;
+    } else {
+      pPrevIntra4x4PredModeFlag[i*4] = false;
+      pPrevIntra4x4PredModeFlag[i*4+1] = false;
+      pPrevIntra4x4PredModeFlag[i*4+2] = false;
+      pPrevIntra4x4PredModeFlag[i*4+3] = false;
+      pRemIntra4x4PredModeFlag[i*4]  = (iFinalMode < iPredMode ? iFinalMode : (iFinalMode - 1));
+      pRemIntra4x4PredModeFlag[i*4+1]  = (iFinalMode < iPredMode ? iFinalMode : (iFinalMode - 1));
+      pRemIntra4x4PredModeFlag[i*4+2]  = (iFinalMode < iPredMode ? iFinalMode : (iFinalMode - 1));
+      pRemIntra4x4PredModeFlag[i*4+3]  = (iFinalMode < iPredMode ? iFinalMode : (iFinalMode - 1));
+    }
+    
+    pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]] = iFinalMode;
+    pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+1] = iFinalMode;
+    pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+8] = iFinalMode;
+    pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+9] = iFinalMode;
+
+    pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]] = iFinalMode;
+    pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+1] = iFinalMode;
+    pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+8] = iFinalMode;
+    pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+9] = iFinalMode;
+
+    //step 6: encoding I_8x8
+    WelsEncRecI8x8Y (pEncCtx, pCurMb, pMbCache, a[i]);
+    
+  }
+  if(i==4)
+  {
+    pFuncList->pfCopy16x16NotAligned (pCurMb->predT, 16, pDecMb, kiLineSizeDec);
+  }
+  ST32 (pCurMb->pIntra8x8PredMode, LD32 (&pMbCache->iIntra8x8PredMode[33]));
+  pCurMb->pIntra8x8PredMode[4] = pMbCache->iIntra8x8PredMode[12];
+  pCurMb->pIntra8x8PredMode[5] = pMbCache->iIntra8x8PredMode[20];
+  pCurMb->pIntra8x8PredMode[6] = pMbCache->iIntra8x8PredMode[28];
+
+  return iCosti8x8;
+}
+#else
+int32_t WelsMdI8x8 (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SMB* pCurMb, SMbCache* pMbCache) {
+  SWelsFuncPtrList* pFunc       = pEncCtx->pFuncList;
+  SDqLayer* pCurDqLayer         = pEncCtx->pCurDqLayer;
+  int32_t iLambda               = pWelsMd->iLambda;
+  int32_t iBestCostLuma         = pWelsMd->iCostLuma;
+  uint8_t* pEncMb               = pMbCache->SPicData.pEncMb[0];
+  uint8_t* pDecMb               = pMbCache->SPicData.pCsMb[0];
+  const int32_t kiLineSizeEnc   = pCurDqLayer->iEncStride[0];
+  const int32_t kiLineSizeDec   = pCurDqLayer->iCsStride[0];
+  SWelsFuncPtrList* pFuncList   = pEncCtx->pFuncList;
+  uint8_t* pCurEnc, *pCurDec, *pDst;
+
+  int32_t iPredMode, iCurMode, iBestMode, iFinalMode;
+  int32_t iCurCost, iBestCost;
+  int32_t iAvailCount;
+  const int8_t* kpAvailMode;
+  int32_t i, j, iCoordinateX, iCoordinateY, iIdxStrideEnc, iIdxStrideDec;
+  int32_t lambda[2] = {iLambda << 2, iLambda};
+  bool* pPrevIntra4x4PredModeFlag       = pMbCache->prevIntra8Size4x4PredModeFlag;
+  int8_t* pRemIntra4x4PredModeFlag      = pMbCache->remIntra8Size4x4PredModeFlag;
+  const uint8_t* kpIntra4x4AvailCount   = &g_kiIntra4AvailCount[0];
+  const uint8_t* kpCache48CountScan4    = &g_kuiCache48CountScan4Idx[0];
+  const int8_t* kpNeighborIntraToI4x4   = g_kiNeighborIntraToI4x4[pMbCache->uiNeighborIntra];
+  const int8_t* kpCoordinateIdxX        = &g_kiCoordinateIdx4x4X[0];
+  const int8_t* kpCoordinateIdxY        = &g_kiCoordinateIdx4x4Y[0];
+  int32_t iBestPredBufferNum            = 0;
+  int32_t iCosti8x8                     = 0;//lambda[0];
+  
+
+  ALIGNED_DECLARE( uint8_t, edge[36],32) ={0};
+#if defined(X86_ASM)
+  WelsPrefetchZero_mmx (g_kiMapModeI4x4);
+  WelsPrefetchZero_mmx ((int8_t*)&pFunc->pfGetLumaI8x8Pred);
+#endif//X86_ASM
+  unsigned int neighbour8[4] = {0,0,0,0};  
+  //LEFT_MB_POS
+  neighbour8[0] = (pCurMb->uiNeighborAvail & (TOP_MB_POS|LEFT_MB_POS|TOPLEFT_MB_POS))
+                   |((pCurMb->uiNeighborAvail & TOP_MB_POS) ? TOPRIGHT_MB_POS : 0);
+  neighbour8[1] = LEFT_MB_POS | (pCurMb->uiNeighborAvail & (TOPRIGHT_MB_POS))
+                  |((pCurMb->uiNeighborAvail & TOP_MB_POS) ? (TOP_MB_POS|TOPLEFT_MB_POS) : 0);
+  neighbour8[2] = TOP_MB_POS | TOPRIGHT_MB_POS
+                  |((pCurMb->uiNeighborAvail & LEFT_MB_POS) ? (LEFT_MB_POS|TOPLEFT_MB_POS) : 0);
+  neighbour8[3] = LEFT_MB_POS|TOP_MB_POS|TOPLEFT_MB_POS;
+  int a[4]={0,2,8,10};
+
+
+
+  for (i = 0; i < 4; i++) {
+    //step 1: locating current 4x4 block position in pEnc and pDecMb
+    iCoordinateX = kpCoordinateIdxX[i]*2;
+    iCoordinateY = kpCoordinateIdxY[i]*2;
+
+    iIdxStrideEnc = (iCoordinateY * kiLineSizeEnc) + iCoordinateX;
+    pCurEnc = pEncMb + iIdxStrideEnc;
+    iIdxStrideDec = (iCoordinateY * kiLineSizeDec) + iCoordinateX;
+    pCurDec = pDecMb + iIdxStrideDec;
+
+    //step 2: get predicted mode from neighbor
+    iPredMode = PredIntra4x4Mode (pMbCache->iIntraPredMode, kpCache48CountScan4[4*i]);
+    kpAvailMode  = predict_8x8_mode_available(0,neighbour8[i],i,iAvailCount);
+
+    //step 4: gain the best pred mode
+    iBestCost = INT_MAX;
+    iBestMode = kpAvailMode[0];
+
+    pFunc->predict_8x8_filter(pCurDec,edge,neighbour8[i],15,kiLineSizeDec);
+  
+    for (j = 0; j < iAvailCount; ++ j) {
+      iCurMode = kpAvailMode[j];
+
+      pDst = &pMbCache->pMemPredBlkI8x8[i][ (1 - iBestPredBufferNum) << 8]; //32
+
+      pFunc->pfGetLumaI8x8Pred[iCurMode] (pDst, edge);
+      iCurCost = pFunc->sSampleDealingFuncs.pfSampleSatd[BLOCK_8x8] (pDst, 32, pCurEnc, kiLineSizeEnc);
+      //iCurCost = x264_pixel_sa8d_8x8(pDst, 8, pCurEnc, kiLineSizeEnc);
+      //iCurCost = x264_pixel_satd_8x8(pDst, 8, pCurEnc, kiLineSizeEnc);
+      iCurCost += lambda[iPredMode == g_kiMapModeI4x4[iCurMode]];
+      // if(iPredMode == g_kiMapModeI4x4[iCurMode])
+      // {
+      //   iCurCost -= lambda[0]-lambda[1];
+      //   if (iCurCost < 0) 
+      //   {
+      //     iBestMode = iCurMode;
+      //     iBestCost = iCurCost;
+      //     iBestPredBufferNum = 1 - iBestPredBufferNum;
+      //     break;
+      //   }
+      // }
+      if (iCurCost < iBestCost) {
+        iBestMode = iCurMode;
+        iBestCost = iCurCost;
+        iBestPredBufferNum = 1 - iBestPredBufferNum;
+        
+      }
+    }
+    
+    pMbCache->pBestPredBlkI8x8[i] = &pMbCache->pMemPredBlkI8x8[i][iBestPredBufferNum << 8];
+    iCosti8x8 += iBestCost;// + lambda[0]-lambda[1];
+    if (iCosti8x8 >= iBestCostLuma) {
+      break;
+    }
+
+    //step 5: update pred mode and sample avail cache
+    iFinalMode = g_kiMapModeI4x4[iBestMode];
+    if (iPredMode == iFinalMode) {
+      pPrevIntra4x4PredModeFlag[i*4] = true;
+      pPrevIntra4x4PredModeFlag[i*4+1] = true;
+      pPrevIntra4x4PredModeFlag[i*4+2] = true;
+      pPrevIntra4x4PredModeFlag[i*4+3] = true;
+      pRemIntra4x4PredModeFlag[i*4]  = iFinalMode;
+      pRemIntra4x4PredModeFlag[i*4+1]  = iFinalMode;
+      pRemIntra4x4PredModeFlag[i*4+2]  = iFinalMode;
+      pRemIntra4x4PredModeFlag[i*4+3]  = iFinalMode;
+    } else {
+      pPrevIntra4x4PredModeFlag[i*4] = false;
+      pPrevIntra4x4PredModeFlag[i*4+1] = false;
+      pPrevIntra4x4PredModeFlag[i*4+2] = false;
+      pPrevIntra4x4PredModeFlag[i*4+3] = false;
+      pRemIntra4x4PredModeFlag[i*4]  = (iFinalMode < iPredMode ? iFinalMode : (iFinalMode - 1));
+      pRemIntra4x4PredModeFlag[i*4+1]  = (iFinalMode < iPredMode ? iFinalMode : (iFinalMode - 1));
+      pRemIntra4x4PredModeFlag[i*4+2]  = (iFinalMode < iPredMode ? iFinalMode : (iFinalMode - 1));
+      pRemIntra4x4PredModeFlag[i*4+3]  = (iFinalMode < iPredMode ? iFinalMode : (iFinalMode - 1));
+    }
+    
+    pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]] = iFinalMode;
+    pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+1] = iFinalMode;
+    pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+8] = iFinalMode;
+    pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+9] = iFinalMode;
+
+    pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]] = iFinalMode;
+    pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+1] = iFinalMode;
+    pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+8] = iFinalMode;
+    pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+9] = iFinalMode;
+
+    //step 6: encoding I_8x8
+    WelsEncRecI8x8Y (pEncCtx, pCurMb, pMbCache, a[i]);
+    
+  }
+  if(i==4)
+  {
+    pFuncList->pfCopy16x16NotAligned (pCurMb->predT, 16, pDecMb, kiLineSizeDec);
+  }
+  ST32 (pCurMb->pIntra8x8PredMode, LD32 (&pMbCache->iIntra8x8PredMode[33]));
+  pCurMb->pIntra8x8PredMode[4] = pMbCache->iIntra8x8PredMode[12];
+  pCurMb->pIntra8x8PredMode[5] = pMbCache->iIntra8x8PredMode[20];
+  pCurMb->pIntra8x8PredMode[6] = pMbCache->iIntra8x8PredMode[28];
+
+  return iCosti8x8;
+}
+#endif
 int32_t WelsMdI4x4 (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SMB* pCurMb, SMbCache* pMbCache) {
   SWelsFuncPtrList* pFunc       = pEncCtx->pFuncList;
   SDqLayer* pCurDqLayer         = pEncCtx->pCurDqLayer;
@@ -930,11 +1281,74 @@ int32_t WelsMdIntraChroma (SWelsFuncPtrList* pFunc, SDqLayer* pCurDqLayer, SMbCa
   return iBestCost;
 }
 int32_t WelsMdIntraFinePartition (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SMB* pCurMb, SMbCache* pMbCache) {
+  if (pEncCtx->pPps->transform_8x8_mode_flag)
+  {
+    pCurMb->uiCbp = 0;
+    pCurMb->uiCbp8x8 = 0;
+    int32_t iCosti8x8 = WelsMdI8x8 (pEncCtx, pWelsMd, pCurMb, pMbCache);
+    if (iCosti8x8 < pWelsMd->iCostLuma) 
+    {
+      pCurMb->uiMbType = MB_TYPE_INTRA8x8;
+      pWelsMd->iCostLuma = iCosti8x8;
+    }
+  }
+  pCurMb->uiCbp = 0;
   int32_t iCosti4x4 = WelsMdI4x4 (pEncCtx, pWelsMd, pCurMb, pMbCache);
+  if (pCurMb->uiMbType == MB_TYPE_INTRA8x8)
+  {
+    if (iCosti4x4 <= pWelsMd->iCostLuma) {
+      pCurMb->uiMbType = MB_TYPE_INTRA4x4;
+      pWelsMd->iCostLuma = iCosti4x4;
+    }
+  }else 
+  {
+    if (iCosti4x4 < pWelsMd->iCostLuma) {
+      pCurMb->uiMbType = MB_TYPE_INTRA4x4;
+      pWelsMd->iCostLuma = iCosti4x4;
+    }
+  }
+  if (pEncCtx->pPps->transform_8x8_mode_flag)
+  {
+    if (pCurMb->uiMbType == MB_TYPE_INTRA8x8)
+    {
+      pCurMb->uiCbp = pCurMb->uiCbp8x8;
+      const uint8_t* kpCache48CountScan4    = &g_kuiCache48CountScan4Idx[0];
+      bool* pPrevIntra4x4PredModeFlag       = pMbCache->pPrevIntra4x4PredModeFlag;
+      int8_t* pRemIntra4x4PredModeFlag      = pMbCache->pRemIntra4x4PredModeFlag;
+      bool* pPrevIntra8x8PredModeFlag       = pMbCache->prevIntra8Size4x4PredModeFlag;
+      int8_t* pRemIntra8x8PredModeFlag      = pMbCache->remIntra8Size4x4PredModeFlag;
+      SWelsFuncPtrList* pFuncList   = pEncCtx->pFuncList;
+      uint8_t* pDecMb               = pMbCache->SPicData.pCsMb[0];
+      const int32_t kiLineSizeDec   = pEncCtx->pCurDqLayer->iCsStride[0];
+      pFuncList->pfCopy16x16NotAligned (pDecMb, kiLineSizeDec,pCurMb->predT, 16);
+      for (size_t i = 0; i < 4; i++)
+      {
+        pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]] = pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]];
+        pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+1] = pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+1];
+        pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+8] = pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+8];
+        pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+9] = pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+9];
+        
+        pPrevIntra4x4PredModeFlag[i*4] = pPrevIntra8x8PredModeFlag[i*4];
+        pPrevIntra4x4PredModeFlag[i*4+1] = pPrevIntra8x8PredModeFlag[i*4+1];
+        pPrevIntra4x4PredModeFlag[i*4+2] = pPrevIntra8x8PredModeFlag[i*4+2];
+        pPrevIntra4x4PredModeFlag[i*4+3] = pPrevIntra8x8PredModeFlag[i*4+3];
+        pRemIntra4x4PredModeFlag[i*4]  = pRemIntra8x8PredModeFlag[i*4];
+        pRemIntra4x4PredModeFlag[i*4+1]  = pRemIntra8x8PredModeFlag[i*4+1];
+        pRemIntra4x4PredModeFlag[i*4+2]  = pRemIntra8x8PredModeFlag[i*4+2];
+        pRemIntra4x4PredModeFlag[i*4+3]  = pRemIntra8x8PredModeFlag[i*4+3];
 
-  if (iCosti4x4 < pWelsMd->iCostLuma) {
-    pCurMb->uiMbType = MB_TYPE_INTRA4x4;
-    pWelsMd->iCostLuma = iCosti4x4;
+        uint32_t uiOffset = g_kuiMbCountScan4Idx[i*4];
+        pCurMb->pNonZeroCount[uiOffset]   = pCurMb->pIntra8x8NonZeroCount[uiOffset];
+        pCurMb->pNonZeroCount[uiOffset+1] = pCurMb->pIntra8x8NonZeroCount[uiOffset+1];
+        pCurMb->pNonZeroCount[uiOffset+4] = pCurMb->pIntra8x8NonZeroCount[uiOffset+4];
+        pCurMb->pNonZeroCount[uiOffset+5] = pCurMb->pIntra8x8NonZeroCount[uiOffset+5];
+      }
+      
+      ST32 (pCurMb->pIntra4x4PredMode, LD32 (&pCurMb->pIntra8x8PredMode[0]));
+      pCurMb->pIntra4x4PredMode[4] = pCurMb->pIntra8x8PredMode[4];
+      pCurMb->pIntra4x4PredMode[5] = pCurMb->pIntra8x8PredMode[5];
+      pCurMb->pIntra4x4PredMode[6] = pCurMb->pIntra8x8PredMode[6];
+    }
   }
   return pWelsMd->iCostLuma;
 }
@@ -942,11 +1356,64 @@ int32_t WelsMdIntraFinePartition (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SMB* p
 int32_t WelsMdIntraFinePartitionVaa (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SMB* pCurMb, SMbCache* pMbCache) {
 
   if (MdIntraAnalysisVaaInfo (pEncCtx, pMbCache->SPicData.pEncMb[0])) {
+    if (pEncCtx->pPps->transform_8x8_mode_flag)
+    {
+      pCurMb->uiCbp = 0;
+      pCurMb->uiCbp8x8 = 0;
+      int32_t iCosti8x8 = WelsMdI8x8 (pEncCtx, pWelsMd, pCurMb, pMbCache);
+      if (iCosti8x8 < pWelsMd->iCostLuma) {
+        pCurMb->uiMbType = MB_TYPE_INTRA8x8;
+        pWelsMd->iCostLuma = iCosti8x8;
+      }
+    }
+    pCurMb->uiCbp = 0;
     int32_t iCosti4x4 = WelsMdI4x4Fast (pEncCtx, pWelsMd, pCurMb, pMbCache);
 
     if (iCosti4x4 < pWelsMd->iCostLuma) {
       pCurMb->uiMbType = MB_TYPE_INTRA4x4;
       pWelsMd->iCostLuma = iCosti4x4;
+    }
+    if (pEncCtx->pPps->transform_8x8_mode_flag)
+    {
+      if (pCurMb->uiMbType == MB_TYPE_INTRA8x8)
+      {
+        pCurMb->uiCbp = pCurMb->uiCbp8x8;
+        const uint8_t* kpCache48CountScan4    = &g_kuiCache48CountScan4Idx[0];
+        bool* pPrevIntra4x4PredModeFlag       = pMbCache->pPrevIntra4x4PredModeFlag;
+        int8_t* pRemIntra4x4PredModeFlag      = pMbCache->pRemIntra4x4PredModeFlag;
+        bool* pPrevIntra8x8PredModeFlag       = pMbCache->prevIntra8Size4x4PredModeFlag;
+        int8_t* pRemIntra8x8PredModeFlag      = pMbCache->remIntra8Size4x4PredModeFlag;
+        SWelsFuncPtrList* pFuncList   = pEncCtx->pFuncList;
+        uint8_t* pDecMb               = pMbCache->SPicData.pCsMb[0];
+        const int32_t kiLineSizeDec   = pEncCtx->pCurDqLayer->iCsStride[0];
+        pFuncList->pfCopy16x16NotAligned (pDecMb, kiLineSizeDec,pCurMb->predT, 16);
+        for (size_t i = 0; i < 4; i++)
+        {
+          pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]] = pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]];
+          pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+1] = pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+1];
+          pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+8] = pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+8];
+          pMbCache->iIntraPredMode[kpCache48CountScan4[i*4]+9] = pMbCache->iIntra8x8PredMode[kpCache48CountScan4[i*4]+9];
+          
+          pPrevIntra4x4PredModeFlag[i*4] = pPrevIntra8x8PredModeFlag[i*4];
+          pPrevIntra4x4PredModeFlag[i*4+1] = pPrevIntra8x8PredModeFlag[i*4+1];
+          pPrevIntra4x4PredModeFlag[i*4+2] = pPrevIntra8x8PredModeFlag[i*4+2];
+          pPrevIntra4x4PredModeFlag[i*4+3] = pPrevIntra8x8PredModeFlag[i*4+3];
+          pRemIntra4x4PredModeFlag[i*4]  = pRemIntra8x8PredModeFlag[i*4];
+          pRemIntra4x4PredModeFlag[i*4+1]  = pRemIntra8x8PredModeFlag[i*4+1];
+          pRemIntra4x4PredModeFlag[i*4+2]  = pRemIntra8x8PredModeFlag[i*4+2];
+          pRemIntra4x4PredModeFlag[i*4+3]  = pRemIntra8x8PredModeFlag[i*4+3];
+          uint32_t uiOffset = g_kuiMbCountScan4Idx[i*4];
+          pCurMb->pNonZeroCount[uiOffset]   = pCurMb->pIntra8x8NonZeroCount[uiOffset];
+          pCurMb->pNonZeroCount[uiOffset+1] = pCurMb->pIntra8x8NonZeroCount[uiOffset+1];
+          pCurMb->pNonZeroCount[uiOffset+4] = pCurMb->pIntra8x8NonZeroCount[uiOffset+4];
+          pCurMb->pNonZeroCount[uiOffset+5] = pCurMb->pIntra8x8NonZeroCount[uiOffset+5];
+        }
+
+        ST32 (pCurMb->pIntra4x4PredMode, LD32 (&pCurMb->pIntra8x8PredMode[0]));
+        pCurMb->pIntra4x4PredMode[4] = pCurMb->pIntra8x8PredMode[4];
+        pCurMb->pIntra4x4PredMode[5] = pCurMb->pIntra8x8PredMode[5];
+        pCurMb->pIntra4x4PredMode[6] = pCurMb->pIntra8x8PredMode[6];
+      }
     }
   }
 
@@ -1845,6 +2312,14 @@ bool WelsMdFirstIntraMode (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SMB* pCurMb, 
       pCurMb->uiCbp = 0;
       WelsEncRecI16x16Y (pEncCtx, pCurMb, pMbCache);
     }
+    if (pCurMb->uiMbType == MB_TYPE_INTRA8x8)
+    {
+      pCurMb->b_transform_8x8 = 1;
+    }
+    else 
+    {
+      pCurMb->b_transform_8x8 = 0;
+    }
 
     //chroma
     pWelsMd->iCostChroma = WelsMdIntraChroma (pFunc, pEncCtx->pCurDqLayer, pMbCache, pWelsMd->iLambda);
@@ -2033,6 +2508,14 @@ void WelsMdIntraSecondaryModesEnc (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SMB* 
     WelsEncRecI16x16Y (pEncCtx, pCurMb, pMbCache);
   }
 
+  if (pCurMb->uiMbType == MB_TYPE_INTRA8x8)
+  {
+    pCurMb->b_transform_8x8 = 1;
+  }
+  else 
+  {
+    pCurMb->b_transform_8x8 = 0;
+  }
   //chroma
   pWelsMd->iCostChroma = WelsMdIntraChroma (pFunc, pEncCtx->pCurDqLayer, pMbCache, pWelsMd->iLambda);
   WelsIMbChromaEncode (pEncCtx, pCurMb, pMbCache);  //add pEnc&rec to MD--2010.3.15

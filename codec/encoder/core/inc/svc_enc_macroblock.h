@@ -57,13 +57,16 @@ int16_t         iMbY;           // position of MB in vertical axis [0..32767]
 
 uint8_t         uiNeighborAvail;        // avail && same_slice: LEFT_MB_POS:0x01, TOP_MB_POS:0x02, TOPRIGHT_MB_POS = 0x04 ,TOPLEFT_MB_POS = 0x08;
 uint8_t         uiCbp;
+uint8_t         uiCbp8x8;
 
 SMVUnitXY*      sMv;
 int8_t*         pRefIndex;
 
 int32_t*        pSadCost;          // mb sad. set to 0 for intra mb
 int8_t*         pIntra4x4PredMode; // [MB_BLOCK4x4_NUM]
+int8_t          pIntra8x8PredMode[MB_BLOCK4x4_NUM]; // [MB_BLOCK4x4_NUM]
 int8_t*         pNonZeroCount;     // [MB_LUMA_CHROMA_BLOCK4x4_NUM]
+int8_t         pIntra8x8NonZeroCount[24];     // [MB_LUMA_CHROMA_BLOCK4x4_NUM]
 
 SMVUnitXY       sP16x16Mv;
 
@@ -74,6 +77,10 @@ uint32_t        uiChromPredMode;
 int32_t         iLumaDQp;
 SMVUnitXY       sMvd[MB_BLOCK4x4_NUM]; //only for CABAC writing; storage structure the same as sMv, in 4x4 scan order.
 int32_t         iCbpDc;
+int32_t         b_transform_8x8;
+int32_t         i_neighbour_transform_size;
+//uint8_t         predT[256+32];
+ALIGNED_DECLARE (uint8_t, predT[256], 32);
 //uint8_t         reserved_filling_bytes[1];      // not deleting this line for further changes of this structure. filling bytes reserved to make structure aligned with 4 bytes, higher cache hit on less structure size by 2 cache lines( 2 * 64 bytes) once hit
 } SMB, *PMb;
 

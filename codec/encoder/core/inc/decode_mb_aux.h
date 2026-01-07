@@ -71,6 +71,10 @@ void WelsIDctRecI16x16Dc_sse2 (uint8_t* pRec, int32_t iStride, uint8_t* pPredict
                                int16_t* pDctDc);
 void WelsIDctT4Rec_avx2 (uint8_t* pRec, int32_t iStride, uint8_t* pPrediction, int32_t iPredStride, int16_t* pDct);
 void WelsIDctFourT4Rec_avx2 (uint8_t* pRec, int32_t iStride, uint8_t* pPrediction, int32_t iPredStride, int16_t* pDct);
+
+void wels_dequant_8x8_sse2( int16_t dct[64], int dequant_mf[6][64], int i_qp );
+void wels_dequant_8x8_avx( int16_t dct[64], int dequant_mf[6][64], int i_qp );
+void wels_dequant_8x8_avx2( int16_t dct[64], int dequant_mf[6][64], int i_qp );
 #endif//X86_ASM
 
 #ifdef HAVE_NEON
@@ -93,6 +97,7 @@ void WelsIDctT4Rec_AArch64_neon (uint8_t* pRec, int32_t iStride, uint8_t* pPredi
 void WelsIDctFourT4Rec_AArch64_neon (uint8_t* pRec, int32_t iStride, uint8_t* pPrediction, int32_t iPredStride, int16_t* pDct);
 void WelsIDctRecI16x16Dc_AArch64_neon (uint8_t* pRec, int32_t iStride, uint8_t* pPrediction, int32_t iPredStride,
                                  int16_t* pDctDc);
+void wels_dequant_8x8_neon( int16_t dct[64], int dequant_mf[6][64], int i_qp );
 #endif
 
 #if defined(HAVE_MMI)

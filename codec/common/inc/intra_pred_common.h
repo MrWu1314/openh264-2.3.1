@@ -43,10 +43,20 @@
 
 #include "typedefs.h"
 
+// enum macroblock_position_e
+// {
+//     MB_LEFT     = 0x01,
+//     MB_TOP      = 0x02,
+//     MB_TOPRIGHT = 0x04,
+//     MB_TOPLEFT  = 0x08,
 
+//     MB_PRIVATE  = 0x10,
+//     ALL_NEIGHBORS = 0xf,
+// };
 void WelsI16x16LumaPredV_c (uint8_t* pPred, uint8_t* pRef, const int32_t kiStride);
 void WelsI16x16LumaPredH_c (uint8_t* pPred, uint8_t* pRef, const int32_t kiStride);
 
+void predict_8x8_filter_c( uint8_t *src,int stride, uint8_t edge[36], int i_neighbor, int i_filters );
 
 #if defined(__cplusplus)
 extern "C" {
@@ -56,6 +66,23 @@ extern "C" {
 //for intra-prediction ASM functions
 void WelsI16x16LumaPredV_sse2 (uint8_t* pPred, uint8_t* pRef, const int32_t kiStride);
 void WelsI16x16LumaPredH_sse2 (uint8_t* pPred, uint8_t* pRef, const int32_t kiStride);
+void wels_predict_8x8_filter_mmx2( uint8_t *src, uint8_t edge[36], int i_neighbor, int i_filters, int  stride);
+void wels_predict_8x8_filter_ssse3( uint8_t *src, uint8_t edge[36], int i_neighbor, int i_filters, int  stride);
+
+void wels_predict_8x8_ddl_sse2( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_vl_sse2( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_vr_sse2( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_ddr_sse2( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_hd_sse2( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_hu_sse2( uint8_t *src, uint8_t edge[36] );
+
+void wels_predict_8x8_hu_ssse3( uint8_t *src, uint8_t edge[36] );
+
+void wels_predict_8x8_ddl_avx( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_ddr_avx( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_vl_avx( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_vr_avx( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_hd_avx( uint8_t *src, uint8_t edge[36] );
 #endif//X86_ASM
 
 #if defined(HAVE_NEON)
@@ -66,6 +93,17 @@ void WelsI16x16LumaPredH_neon (uint8_t* pPred, uint8_t* pRef, const int32_t kiSt
 #if defined(HAVE_NEON_AARCH64)
 void WelsI16x16LumaPredV_AArch64_neon (uint8_t* pPred, uint8_t* pRef, const int32_t kiStride);
 void WelsI16x16LumaPredH_AArch64_neon (uint8_t* pPred, uint8_t* pRef, const int32_t kiStride);
+
+void wels_predict_8x8_ddl_neon( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_ddr_neon( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_vl_neon( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_vr_neon( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_dc_neon( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_h_neon( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_hd_neon( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_hu_neon( uint8_t *src, uint8_t edge[36] );
+void wels_predict_8x8_v_neon( uint8_t *src, uint8_t edge[36] );
+
 #endif//HAVE_NEON_AARCH64
 
 #if defined(HAVE_MMI)
